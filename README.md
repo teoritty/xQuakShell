@@ -79,6 +79,7 @@ from GitHub or GitLab through the in-app plugin manager. The officially maintain
 | Plugin | Protocol | Links |
 |--------|----------|-------|
 | **VNC** — remote desktop in an embedded noVNC viewer (fit-to-window, quality/bandwidth controls, auto-reconnect) | `vnc` | [Releases](https://github.com/teoritty/xqs-plugin-vnc/releases) · [Source](https://github.com/teoritty/xqs-plugin-vnc) |
+| **RDP** *(pre-release, proof of concept)* — Windows remote desktop in an embedded IronRDP viewer; NLA/CredSSP terminates in the plugin process, so the password never reaches the viewer. Screen, keyboard and mouse only for now | `rdp` | [Releases](https://github.com/teoritty/xqs-plugin-rdp/releases) · [Source](https://github.com/teoritty/xqs-plugin-rdp) |
 | **Telnet** — plaintext terminal sessions, optional auto-login | `telnet` | [Releases](https://github.com/teoritty/xqs-plugin-telnet/releases) · [Source](https://github.com/teoritty/xqs-plugin-telnet) |
 | **Docker discovery** — Docker management inside xQuakShell | `discovery` | [Releases](https://github.com/teoritty/xqs-plugin-docker-discovery/releases) · [Source](https://github.com/teoritty/xqs-plugin-docker-discovery) |
 
