@@ -122,6 +122,7 @@ func defaultAppSettings() domain.AppSettings {
 		TerminalTools:  domain.DefaultTerminalToolsSettings(),
 		AuditLog:       domain.DefaultAuditLogSettings(),
 		UIScalePercent: 100,
+		TabCloseButton: domain.TabCloseOnHover,
 		Debug:          domain.DefaultDebugSettings(),
 		// GetSettings returns this whole struct for a vault with no stored settings, and the
 		// install path reads RequireSignedPlugins straight off it. Leaving the section zero here
@@ -227,6 +228,7 @@ func normalizeSettings(s domain.AppSettings) domain.AppSettings {
 	if s.UIScalePercent > 200 {
 		s.UIScalePercent = 200
 	}
+	s.TabCloseButton = domain.NormalizeTabCloseButton(s.TabCloseButton)
 
 	return s
 }

@@ -6,6 +6,7 @@ import {
 } from '../../api/settings';
 import { normalizeHotkey } from '../../hotkeys/hotkeys';
 import { DEFAULT_UI_SCALE_PERCENT } from '../uiScale';
+import { normalizeTabCloseButtonMode, type TabCloseButtonMode } from '../../stores/tabCloseButton';
 
 /**
  * The settings the dialog edits, as one record.
@@ -30,6 +31,7 @@ export interface SettingsDraft {
   theme: string;
   language: string;
   uiScalePercent: number;
+  tabCloseButton: TabCloseButtonMode;
   pingEnabled: boolean;
   pingMode: string;
   pingIntervalSeconds: number;
@@ -76,6 +78,7 @@ export function defaultSettingsDraft(): SettingsDraft {
     theme: 'dark',
     language: 'en',
     uiScalePercent: DEFAULT_UI_SCALE_PERCENT,
+    tabCloseButton: 'hover',
     pingEnabled: true,
     pingMode: 'interval',
     pingIntervalSeconds: 5,
@@ -135,6 +138,7 @@ export function draftFromSettings(s: AppSettings | null): SettingsDraft {
     theme: s.theme || d.theme,
     language: s.language || d.language,
     uiScalePercent: s.uiScalePercent ?? d.uiScalePercent,
+    tabCloseButton: normalizeTabCloseButtonMode(s.tabCloseButton),
     pingEnabled: s.pingEnabled ?? d.pingEnabled,
     pingMode: s.pingMode ?? d.pingMode,
     pingIntervalSeconds: s.pingIntervalSeconds ?? d.pingIntervalSeconds,

@@ -24,6 +24,8 @@ export interface AppSettings {
   theme: string;
   language: string;
   uiScalePercent: number;
+  /** 'hover' or 'always'; see stores/tabCloseButton. */
+  tabCloseButton: string;
   pingEnabled: boolean;
   pingMode: string;
   pingIntervalSeconds: number;

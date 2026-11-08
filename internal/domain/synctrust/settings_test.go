@@ -26,6 +26,7 @@ func sampleSettings() domain.AppSettings {
 	s := domain.NewVaultData().Settings
 	s.ExternalEditorPath = `C:\editor.exe`
 	s.UIScalePercent = 125
+	s.TabCloseButton = domain.TabCloseAlways
 	s.LocalTerminal.ShellID = "pwsh"
 	s.Plugins.AllowUnsandboxedFallback = true
 	s.Debug.LogLevel = "debug"
@@ -41,7 +42,7 @@ func TestDeviceLocalSettingsNeverLeave(t *testing.T) {
 		t.Fatal(err)
 	}
 	all, _ := json.Marshal(sections)
-	for _, secret := range []string{`C:\\editor.exe`, `pwsh`, `allowUnsandboxedFallback`, `uiScalePercent`, `logLevel`, `"debug"`, `auditLog`} {
+	for _, secret := range []string{`C:\\editor.exe`, `pwsh`, `allowUnsandboxedFallback`, `uiScalePercent`, `tabCloseButton`, `logLevel`, `"debug"`, `auditLog`} {
 		if strings.Contains(string(all), secret) {
 			t.Errorf("device-local setting %s is in the synced sections", secret)
 		}
@@ -60,6 +61,7 @@ func TestApplyingASectionKeepsDeviceLocalFields(t *testing.T) {
 	local.LocalTerminal.ShellID = "bash"
 	local.ExternalEditorPath = "/usr/bin/vim"
 	local.UIScalePercent = 150
+	local.TabCloseButton = domain.TabCloseOnHover
 	remote.Plugins.AllowUnsandboxedFallback = false
 	local.Plugins.AllowUnsandboxedFallback = true
 	for section, data := range sections {
@@ -72,7 +74,7 @@ func TestApplyingASectionKeepsDeviceLocalFields(t *testing.T) {
 	if local.Terminal.FontSize != 20 || local.Theme != "light" || local.Language != "ru" {
 		t.Fatal("synced settings were not applied")
 	}
-	if local.LocalTerminal.ShellID != "bash" || local.ExternalEditorPath != "/usr/bin/vim" || !local.Plugins.AllowUnsandboxedFallback || local.UIScalePercent != 150 {
+	if local.LocalTerminal.ShellID != "bash" || local.ExternalEditorPath != "/usr/bin/vim" || !local.Plugins.AllowUnsandboxedFallback || local.UIScalePercent != 150 || local.TabCloseButton != domain.TabCloseOnHover {
 		t.Fatalf("a device-local setting was overwritten: %+v", local)
 	}
 	if local.Plugins.RequireSignedPlugins {

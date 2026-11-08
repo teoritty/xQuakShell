@@ -86,6 +86,7 @@ func NewVaultData() *VaultData {
 			Terminal:       DefaultTerminalSettings(),
 			Theme:          "dark",
 			UIScalePercent: 100,
+			TabCloseButton: TabCloseOnHover,
 			Ping:           DefaultPingSettings(),
 			Transfer:       DefaultTransferSettings(),
 			SessionHotkeys: DefaultSessionHotkeysSettings(),

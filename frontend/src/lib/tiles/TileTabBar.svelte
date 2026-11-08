@@ -15,6 +15,7 @@
   import type { TileGroup } from './types';
   import { writeDragPayload } from './dragPayload';
   import { activeTileDrag } from '../../stores/tileLayout';
+  import { tabCloseButtonMode } from '../../stores/tabCloseButton';
   import { multiInput, toggleMultiInputMember } from '../../stores/terminalTools';
   import { liveTerminal } from '../../terminal/terminalRegistry';
   import TabMark from '../terminalTools/TabMark.svelte';
@@ -60,7 +61,7 @@
   }
 </script>
 
-<div class="tile-tab-bar">
+<div class="tile-tab-bar" class:close-always={$tabCloseButtonMode === 'always'}>
   {#each tabs as entry (entry.id)}
     <div
       class="tab"
@@ -130,6 +131,7 @@
     background: transparent; color: var(--text-secondary); padding: 0 3px;
     display: none; align-items: center; border: none; cursor: pointer; flex-shrink: 0;
   }
-  .tab:hover .tab-close { display: inline-flex; }
+  .tab:hover .tab-close,
+  .close-always .tab-close { display: inline-flex; }
   .tab-close:hover { color: var(--danger); }
 </style>

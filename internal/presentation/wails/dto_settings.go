@@ -27,6 +27,7 @@ type AppSettingsDTO struct {
 	Theme                       string `json:"theme"`
 	Language                    string `json:"language"`
 	UIScalePercent              int    `json:"uiScalePercent"`
+	TabCloseButton              string `json:"tabCloseButton"`
 	PingEnabled                 bool   `json:"pingEnabled"`
 	PingMode                    string `json:"pingMode"`
 	PingIntervalSeconds         int    `json:"pingIntervalSeconds"`
@@ -91,6 +92,7 @@ func AppSettingsToDTO(s domain.AppSettings) AppSettingsDTO {
 		Theme:                       s.Theme,
 		Language:                    s.Language,
 		UIScalePercent:              s.UIScalePercent,
+		TabCloseButton:              domain.NormalizeTabCloseButton(s.TabCloseButton),
 		PingEnabled:                 s.Ping.Enabled,
 		PingMode:                    s.Ping.Mode,
 		PingIntervalSeconds:         s.Ping.EffectiveIntervalSeconds(),
@@ -141,6 +143,7 @@ func DTOToAppSettings(dto AppSettingsDTO) domain.AppSettings {
 		Theme:          dto.Theme,
 		Language:       dto.Language,
 		UIScalePercent: dto.UIScalePercent,
+		TabCloseButton: dto.TabCloseButton,
 		Ping: domain.PingSettings{
 			Enabled:         dto.PingEnabled,
 			Mode:            dto.PingMode,

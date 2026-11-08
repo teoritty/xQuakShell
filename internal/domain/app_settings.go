@@ -178,6 +178,7 @@ type AppSettings struct {
 	Theme              string                 `json:"theme"`
 	Language           string                 `json:"language,omitempty"`
 	UIScalePercent     int                    `json:"uiScalePercent"`
+	TabCloseButton     string                 `json:"tabCloseButton,omitempty"`
 	Ping               PingSettings           `json:"ping"`
 	Transfer           TransferSettings       `json:"transfer"`
 	SessionHotkeys     SessionHotkeysSettings `json:"sessionHotkeys"`

@@ -42,6 +42,7 @@ export namespace wails {
 	    theme: string;
 	    language: string;
 	    uiScalePercent: number;
+	    tabCloseButton: string;
 	    pingEnabled: boolean;
 	    pingMode: string;
 	    pingIntervalSeconds: number;
@@ -89,6 +90,7 @@ export namespace wails {
 	        this.theme = source["theme"];
 	        this.language = source["language"];
 	        this.uiScalePercent = source["uiScalePercent"];
+	        this.tabCloseButton = source["tabCloseButton"];
 	        this.pingEnabled = source["pingEnabled"];
 	        this.pingMode = source["pingMode"];
 	        this.pingIntervalSeconds = source["pingIntervalSeconds"];

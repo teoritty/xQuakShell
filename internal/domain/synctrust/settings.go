@@ -30,12 +30,17 @@ const (
 // path-like choice that only makes sense on one machine, and AllowUnsandboxedFallback exists for one
 // machine whose confinement fails. Their wire types below simply have no such field, so it can
 // neither leave nor arrive.
+//
+// tabCloseButton is device-local like the interface scale: it answers to the input device - a touch
+// screen has no hover - and the synced appearance section decodes strictly, so a new field there
+// would make every older device reject the whole section.
 var settingClasses = map[string]SettingClass{
 	"lockout":            SettingTrust,
 	"terminal":           SettingSynced,
 	"theme":              SettingSynced,
 	"language":           SettingSynced,
 	"uiScalePercent":     SettingDeviceLocal,
+	"tabCloseButton":     SettingDeviceLocal,
 	"ping":               SettingSynced,
 	"transfer":           SettingSynced,
 	"sessionHotkeys":     SettingSynced,
