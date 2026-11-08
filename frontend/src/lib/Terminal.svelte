@@ -10,6 +10,7 @@
   import { getUiScaleFactor } from './uiScale';
   import { dataHasEnter, extractCommandLine } from './terminalCommandLine';
   import { getPooledTerminal, setPooledTerminal } from './terminalPool';
+  import { restoreTerminalSnapshot } from './terminalSnapshot';
   import { refitGrid, ensureInitialFit as ensureGridFit } from '../terminal/xtermGrid';
   import { defaultTerminalTheme } from '../terminal/xtermTheme';
   import { registerTerminal } from '../terminal/terminalRegistry';
@@ -155,6 +156,9 @@
 
       // Clickable URLs.
       try { term.loadAddon(new WebLinksAddon()); } catch {}
+
+      // A tab arriving from another window brings its screen; it goes in before any live output.
+      restoreTerminalSnapshot(mountSessionId, term);
 
       setPooledTerminal(mountSessionId, { term, fitAddon, host, baseFontSize: baseTerminalFontSize });
       initDone = true;
