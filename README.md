@@ -82,6 +82,7 @@ from GitHub or GitLab through the in-app plugin manager. The officially maintain
 | **RDP** *(pre-release, proof of concept)* — Windows remote desktop in an embedded IronRDP viewer; NLA/CredSSP terminates in the plugin process, so the password never reaches the viewer. Screen, keyboard and mouse only for now | `rdp` | [Releases](https://github.com/teoritty/xqs-plugin-rdp/releases) · [Source](https://github.com/teoritty/xqs-plugin-rdp) |
 | **Telnet** — plaintext terminal sessions, optional auto-login | `telnet` | [Releases](https://github.com/teoritty/xqs-plugin-telnet/releases) · [Source](https://github.com/teoritty/xqs-plugin-telnet) |
 | **Docker discovery** — Docker management inside xQuakShell | `discovery` | [Releases](https://github.com/teoritty/xqs-plugin-docker-discovery/releases) · [Source](https://github.com/teoritty/xqs-plugin-docker-discovery) |
+| **systemd discovery** *(pre-release)* — system and user units, timers and sockets under your SSH connections: start/stop/enable/mask and more, a unit's journal in its own tab. System units are read-only without root or passwordless `sudo` | `discovery` | [Releases](https://github.com/teoritty/xqs-plugin-systemd-discovery/releases) · [Source](https://github.com/teoritty/xqs-plugin-systemd-discovery) |
 
 Want to build your own? Start with the [Plugin API Reference](./docs/plugin-api.md) and [Plugin Manifest schema](./docs/plugin-manifest.md).
 
