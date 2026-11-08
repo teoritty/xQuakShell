@@ -1,8 +1,6 @@
 package wails
 
 import (
-	wailsrt "github.com/wailsapp/wails/v2/pkg/runtime"
-
 	"xquakshell/internal/domain"
 	"xquakshell/internal/pkg/safego"
 	"xquakshell/internal/usecase"
@@ -62,6 +60,6 @@ func (a *AppAPI) startUpdateCheck() {
 		if !status.UpdateAvailable || a.ctx == nil {
 			return
 		}
-		wailsrt.EventsEmit(a.ctx, EventUpdateAvailable, updateStatusToDTO(status))
+		a.emit(EventUpdateAvailable, updateStatusToDTO(status))
 	})
 }

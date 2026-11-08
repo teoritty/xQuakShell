@@ -1,8 +1,6 @@
 package wails
 
 import (
-	wailsrt "github.com/wailsapp/wails/v2/pkg/runtime"
-
 	domainplugin "xquakshell/internal/domain/plugin"
 )
 
@@ -57,5 +55,5 @@ func (p *SurfacePresenter) emit(event string, payload any) {
 	if p == nil || p.api == nil || p.api.ctx == nil {
 		return
 	}
-	wailsrt.EventsEmit(p.api.ctx, event, payload)
+	p.api.emit(event, payload)
 }

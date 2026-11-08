@@ -6,8 +6,6 @@ import (
 	"fmt"
 	"log/slog"
 
-	wailsrt "github.com/wailsapp/wails/v2/pkg/runtime"
-
 	"xquakshell/internal/domain"
 	"xquakshell/internal/usecase"
 )
@@ -46,17 +44,17 @@ func (a *AppAPI) onAgentConfirm(ctx context.Context, q usecase.AgentConfirmQuest
 	if a.ctx == nil {
 		return usecase.AgentDeny, fmt.Errorf("no wails context for agent confirmation")
 	}
-	return a.agentPrompts.Ask(ctx, q, agentConfirmEmitter{ctx: a.ctx})
+	return a.agentPrompts.Ask(ctx, q, agentConfirmEmitter{api: a})
 }
 
 type agentConfirmEmitter struct {
-	ctx context.Context
+	api *AppAPI
 }
 
 func (e agentConfirmEmitter) ShowAgentConfirm(p usecase.AgentConfirmPrompt) {
-	wailsrt.EventsEmit(e.ctx, EventAgentConfirmRequired, agentConfirmToDTO(p))
+	e.api.emit(EventAgentConfirmRequired, agentConfirmToDTO(p))
 }
 
 func (e agentConfirmEmitter) DismissAgentConfirm(requestID string) {
-	wailsrt.EventsEmit(e.ctx, EventAgentConfirmClosed, map[string]string{"requestId": requestID})
+	e.api.emit(EventAgentConfirmClosed, map[string]string{"requestId": requestID})
 }

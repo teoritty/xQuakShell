@@ -5,8 +5,6 @@ import (
 	"log/slog"
 	"sync/atomic"
 
-	wailsrt "github.com/wailsapp/wails/v2/pkg/runtime"
-
 	"xquakshell/internal/domain"
 	domainplugin "xquakshell/internal/domain/plugin"
 	"xquakshell/internal/presentation/logwindow"
@@ -198,7 +196,7 @@ func (a *AppAPI) emitDebugLogWindowChanged(enabled bool) {
 	if a == nil || a.ctx == nil {
 		return
 	}
-	wailsrt.EventsEmit(a.ctx, EventDebugLogWindowChanged, map[string]bool{"enabled": enabled})
+	a.emit(EventDebugLogWindowChanged, map[string]bool{"enabled": enabled})
 }
 
 // SyncDebugLogWindow starts or stops the debug log viewer subprocess.
@@ -247,7 +245,7 @@ func (a *AppAPI) OnEmbedReady(desc domain.SessionEmbedDescriptor) {
 		return
 	}
 	slog.Debug("embed: emitting SessionEmbedReady to frontend", "pluginId", desc.PluginID, "sessionId", desc.SessionID, "uiUrl", desc.UIUrl, "tunnelUrl", desc.TunnelUrl)
-	wailsrt.EventsEmit(a.ctx, EventSessionEmbedReady, SessionEmbedToDTO(desc))
+	a.emit(EventSessionEmbedReady, SessionEmbedToDTO(desc))
 }
 
 // SetGitHubServices wires GitHub repository and plugin services.
@@ -374,7 +372,7 @@ func (a *AppAPI) lockNow() {
 	// a credential in memory that nothing on screen can act on.
 	a.pendingRecovery.clear()
 	if a.ctx != nil {
-		wailsrt.EventsEmit(a.ctx, EventVaultLocked, nil)
+		a.emit(EventVaultLocked, nil)
 	}
 }
 
@@ -410,7 +408,7 @@ func (a *AppAPI) restartPing(settings domain.PingSettings) {
 		for _, r := range results {
 			dtos = append(dtos, PingResultDTO{ConnectionID: r.ConnectionID, Reachable: r.Reachable, LatencyMs: r.LatencyMs})
 		}
-		wailsrt.EventsEmit(a.ctx, EventPingUpdated, dtos)
+		a.emit(EventPingUpdated, dtos)
 	})
 }
 

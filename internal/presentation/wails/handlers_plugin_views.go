@@ -4,8 +4,6 @@ import (
 	"context"
 	"encoding/json"
 
-	wailsrt "github.com/wailsapp/wails/v2/pkg/runtime"
-
 	"xquakshell/internal/usecase"
 )
 
@@ -47,7 +45,7 @@ func (a *AppAPI) HandlePluginViewMessage(pluginID, panelID string, message json.
 	if a.ctx == nil {
 		return nil
 	}
-	wailsrt.EventsEmit(a.ctx, EventPluginViewMessage, PluginViewMessagePayload{
+	a.emit(EventPluginViewMessage, PluginViewMessagePayload{
 		PluginID: pluginID,
 		PanelID:  panelID,
 		Message:  message,

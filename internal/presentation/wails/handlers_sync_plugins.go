@@ -7,8 +7,6 @@ import (
 	"xquakshell/internal/domain"
 	domainplugin "xquakshell/internal/domain/plugin"
 	"xquakshell/internal/usecase"
-
-	wailsrt "github.com/wailsapp/wails/v2/pkg/runtime"
 )
 
 // EventSyncPluginData carries a plugin data report worth the user's attention: files edited both
@@ -229,5 +227,5 @@ func (a *AppAPI) EmitPluginDataReport(r usecase.PluginDataReport) {
 	if a.ctx == nil || !pluginDataReportWorthShowing(r) {
 		return
 	}
-	wailsrt.EventsEmit(a.ctx, EventSyncPluginData, pluginDataReportPayload(r))
+	a.emit(EventSyncPluginData, pluginDataReportPayload(r))
 }

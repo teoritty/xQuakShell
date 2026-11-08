@@ -118,7 +118,7 @@ func (a *AppAPI) StartFileWatch(localPath string) {
 	}
 	a.localFS.StartFileWatch(localPath, func() {
 		if a.ctx != nil {
-			wailsrt.EventsEmit(a.ctx, EventFileEdited, map[string]string{"localPath": localPath})
+			a.emit(EventFileEdited, map[string]string{"localPath": localPath})
 		}
 	})
 }

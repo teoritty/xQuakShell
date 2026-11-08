@@ -82,7 +82,7 @@ func (a *AppAPI) EmitPluginStateChanged(pluginID, state, sessionID string) {
 	if a.ctx == nil {
 		return
 	}
-	wailsrt.EventsEmit(a.ctx, EventPluginStateChanged, PluginStateChangedPayload{
+	a.emit(EventPluginStateChanged, PluginStateChangedPayload{
 		PluginID:  pluginID,
 		State:     state,
 		SessionID: sessionID,
@@ -94,7 +94,7 @@ func (a *AppAPI) EmitPluginContributionsChanged() {
 	if a.ctx == nil {
 		return
 	}
-	wailsrt.EventsEmit(a.ctx, EventPluginContributionsChanged, struct{}{})
+	a.emit(EventPluginContributionsChanged, struct{}{})
 }
 
 // SelectPluginSourceDir opens a directory picker for plugin installation.
