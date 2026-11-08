@@ -1,28 +1,58 @@
 package wails
 
 import (
+	"context"
 	"sync"
 	"testing"
 )
 
-func TestEmitReachesTheEventSink(t *testing.T) {
-	a := &AppAPI{}
+// recordMainEmits swaps the Wails emitter for one that records, so a test can see what reached
+// the main window. Tests in this package do not run in parallel with each other's swaps.
+func recordMainEmits(t *testing.T) *[]string {
+	t.Helper()
 	var mu sync.Mutex
-	var got []string
-	a.SetEventSink(func(name string, data any) {
+	got := []string{}
+	prev := wailsEmit
+	wailsEmit = func(_ context.Context, name string, _ ...any) {
 		mu.Lock()
 		defer mu.Unlock()
 		got = append(got, name)
+	}
+	t.Cleanup(func() { wailsEmit = prev })
+	return &got
+}
+
+func TestEmitReachesTheEventSinkAndTheMainWindow(t *testing.T) {
+	main := recordMainEmits(t)
+	a := &AppAPI{ctx: context.Background()}
+	var sunk []string
+	a.SetEventSink(func(name string, _ any) bool {
+		sunk = append(sunk, name)
+		return false
 	})
 
 	a.emit(EventVaultLocked, nil)
-	a.emit(EventTerminalOutput, TerminalOutputPayload{SessionID: "s1"})
+	a.emit(EventSessionStateChanged, nil)
 
-	mu.Lock()
-	defer mu.Unlock()
-	if len(got) != 2 || got[0] != EventVaultLocked || got[1] != EventTerminalOutput {
-		t.Fatalf("sink saw %v, want [%s %s]; every emitted event must reach detached windows",
-			got, EventVaultLocked, EventTerminalOutput)
+	if len(sunk) != 2 || sunk[0] != EventVaultLocked || sunk[1] != EventSessionStateChanged {
+		t.Errorf("sink saw %v; every emitted event must be offered to detached windows", sunk)
+	}
+	if len(*main) != 2 {
+		t.Errorf("main window saw %v; an event the sink did not consume must still reach it", *main)
+	}
+}
+
+func TestEmitConsumedBySinkSkipsTheMainWindow(t *testing.T) {
+	main := recordMainEmits(t)
+	a := &AppAPI{ctx: context.Background()}
+	a.SetEventSink(func(name string, _ any) bool { return name == EventTerminalOutput })
+
+	a.emit(EventTerminalOutput, TerminalOutputPayload{SessionID: "s1"})
+	a.emit(EventPingUpdated, nil)
+
+	if len(*main) != 1 || (*main)[0] != EventPingUpdated {
+		t.Fatalf("main window saw %v, want only %s; output owned by a detached window must not also "+
+			"pile up in the main window, or it is replayed twice when the tab returns", *main, EventPingUpdated)
 	}
 }
 
