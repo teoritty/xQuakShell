@@ -68,6 +68,19 @@ func (a *AppAPI) DetachTab(req DetachRequestDTO) error {
 	return nil
 }
 
+// DetachDropPoint reports where a tab drag out of the main window ended. The webview cannot say
+// where a drag ends outside its own page, and its coordinates are logical pixels on one monitor;
+// the OS answers in the physical screen pixels the new window is placed with.
+func (a *AppAPI) DetachDropPoint() DropPointDTO {
+	x, y, known := detachwin.CursorScreenPos()
+	main, mainKnown := detachwin.MainWindowRect()
+	return dropPointFrom(x, y, known, main, mainKnown)
+}
+
+func dropPointFrom(x, y int, known bool, main detachwin.Rect, mainKnown bool) DropPointDTO {
+	return DropPointDTO{X: x, Y: y, Outside: known && mainKnown && !main.Contains(x, y)}
+}
+
 // AckDetachedTabReturned confirms the main window restored a returned tab; the output held back
 // while it travelled follows.
 func (a *AppAPI) AckDetachedTabReturned(tabID string) {

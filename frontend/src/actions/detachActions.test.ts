@@ -1,6 +1,7 @@
 // Moving a tab between the main window and a detached one (ADR-024), from the main window's side.
 import { get } from 'svelte/store';
-import { setGateway } from '../backend/context';
+import { setGateway, setRuntime } from '../backend/context';
+import { returnDropHover } from '../stores/detachedTabs';
 import { createFakeGateway, type FakeGateway } from '../backend/fakeGateway';
 import { activeTabId, sessions, lastError } from '../stores/appState';
 import { surfaces } from '../stores/surfaceState';
@@ -9,7 +10,14 @@ import { tileLayout } from '../stores/tileLayout';
 import { detachedTabIds } from '../stores/detachedTabs';
 import { takeStagedPart } from '../terminal/tabSnapshot';
 import { focusNextTab } from './tabActions';
-import { detachTab, handleTabReturned, openConnectionInWindow, watchDetachedTabs } from './detachActions';
+import {
+  detachIfDraggedOut,
+  detachTab,
+  handleTabReturned,
+  openConnectionInWindow,
+  startDetachedTabs,
+  watchDetachedTabs,
+} from './detachActions';
 
 function assert(c: unknown, m: string): void {
   if (!c) throw new Error(m);
@@ -147,7 +155,43 @@ async function testOpenInWindowGivesUpOnAFailedConnect() {
     'a connection that failed stays in the main window, where its error and reconnect controls are');
 }
 
+async function testDragOutsideDetachesAtThePointer() {
+  const fake = reset();
+  fake.program('DetachDropPoint', { x: 2400, y: 300, outside: true });
+  sessions.set([session('s1')]);
+  await detachIfDraggedOut('s1');
+  const req = fake.calls.find((c) => c.method === 'DetachTab')?.args[0] as any;
+  assert(req && req.x > 2000 && req.y > 0 && req.y <= 300, 'a tab dropped beside the window opens there, under the pointer');
+}
+
+async function testDragInsideIsAnOrdinaryMove() {
+  const fake = reset();
+  fake.program('DetachDropPoint', { x: 400, y: 300, outside: false });
+  sessions.set([session('s1')]);
+  await detachIfDraggedOut('s1');
+  assert(!fake.calls.some((c) => c.method === 'PrepareDetachTab'), 'a drag cancelled over the window must not detach anything');
+}
+
+async function testDragOverLightsTheWindowUntilReturn() {
+  reset();
+  const handlers = new Map<string, (d: any) => void>();
+  setRuntime({ EventsOn: (name: string, cb: (d: any) => void) => void handlers.set(name, cb), BrowserOpenURL: () => {} });
+  const stop = startDetachedTabs();
+  handlers.get('DetachedDragHover')?.({ inside: true });
+  assert(get(returnDropHover) === true, 'a detached window dragged over this one lights it up');
+  handlers.get('DetachedDragHover')?.({ inside: false });
+  assert(get(returnDropHover) === false, 'and dims it once it leaves');
+  handlers.get('DetachedDragHover')?.({ inside: true });
+  await handleTabReturned({ tabId: 'gone', snapshot: null, dropX: 0, dropY: 0 });
+  assert(get(returnDropHover) === false, 'a returned tab clears the highlight even if the leave event never came');
+  stop();
+  setRuntime(null);
+}
+
 async function run() {
+  await testDragOverLightsTheWindowUntilReturn();
+  await testDragOutsideDetachesAtThePointer();
+  await testDragInsideIsAnOrdinaryMove();
   await testOpenInWindowDetachesAnOpenSession();
   await testOpenInWindowConnectsFirst();
   await testOpenInWindowGivesUpOnAFailedConnect();

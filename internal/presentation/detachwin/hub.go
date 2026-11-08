@@ -72,6 +72,9 @@ type HubOptions struct {
 	AnswerWithin time.Duration
 	// Assets serves what the main window's asset server serves beyond the embedded bundle.
 	Assets http.Handler
+	// MainWindowRect says where the main window is on screen, for dropping a window back onto it.
+	// Nil, or false, where the platform cannot tell.
+	MainWindowRect func() (Rect, bool)
 }
 
 // Hub owns every detached window of the main process (ADR-024).

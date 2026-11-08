@@ -13,7 +13,7 @@ import (
 // detachDenied are the bound methods a detached window may not call through the hub. A window
 // opening or returning other windows would be a second hub with no owner; the rest of the facade
 // is the same surface the main window has, since the window runs the same frontend (ADR-024).
-var detachDenied = []string{"PrepareDetachTab", "DetachTab", "AckDetachedTabReturned"}
+var detachDenied = []string{"PrepareDetachTab", "DetachTab", "AckDetachedTabReturned", "DetachDropPoint"}
 
 // wireDetachedWindows gives the application its detached-window hub.
 func wireDetachedWindows(app *App) {
@@ -28,7 +28,8 @@ func wireDetachedWindows(app *App) {
 			presentation.EventPluginSurfaceOutput: "surfaceId",
 			presentation.EventLocalTerminalOutput: "id",
 		},
-		Assets: app.pluginAssetHandler(),
+		Assets:         app.pluginAssetHandler(),
+		MainWindowRect: detachwin.MainWindowRect,
 	})
 	app.api.SetEventSink(hub.Sink)
 	app.api.SetDetachCommands(hub)

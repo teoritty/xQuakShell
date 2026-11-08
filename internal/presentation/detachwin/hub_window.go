@@ -51,6 +51,7 @@ type window struct {
 	replayBytes int
 	dropX       int
 	dropY       int
+	hoverInside bool
 }
 
 func (h *Hub) start(w *window, child Child) {
@@ -115,6 +116,10 @@ func (h *Hub) handle(w *window, f Frame) {
 		h.mu.Unlock()
 	case f.Method == ControlSnapshot:
 		h.takeSnapshot(w, f.Data)
+	case f.Method == ControlDragHover:
+		h.dragHover(w, f.Data)
+	case f.Method == ControlDragDrop:
+		h.dragDrop(w, f.Data)
 	}
 }
 

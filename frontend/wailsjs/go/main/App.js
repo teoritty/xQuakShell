@@ -158,6 +158,10 @@ export function DescribeDiscoveryNode(arg1, arg2, arg3) {
   return window['go']['main']['App']['DescribeDiscoveryNode'](arg1, arg2, arg3);
 }
 
+export function DetachDropPoint() {
+  return window['go']['main']['App']['DetachDropPoint']();
+}
+
 export function DetachTab(arg1) {
   return window['go']['main']['App']['DetachTab'](arg1);
 }

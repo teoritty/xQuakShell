@@ -88,9 +88,31 @@ func (a *DetachedWindowApp) placeWindow(ctx context.Context) {
 	if init.Width > 0 && init.Height > 0 {
 		wailsrt.WindowSetSize(ctx, init.Width, init.Height)
 	}
-	if init.X != 0 || init.Y != 0 {
-		wailsrt.WindowSetPosition(ctx, init.X, init.Y)
+	a.attachWindowGlue(init.X, init.Y)
+}
+
+// glueAttempts × glueInterval bounds the wait for the native window to exist and be visible; it
+// appears a moment after startup, and a window that never does has bigger problems than dragging.
+const (
+	glueAttempts = 40
+	glueInterval = 100 * time.Millisecond
+)
+
+// attachWindowGlue starts reporting the window's own moves, for dropping it back onto the main
+// window, and puts it under the pointer it was dragged out to. Both need the native window, which
+// exists only shortly after startup; neither exists outside Windows, where this does nothing.
+func (a *DetachedWindowApp) attachWindowGlue(x, y int) {
+	reporter := newMoveReporter(a.link)
+	for range glueAttempts {
+		if err := watchWindowMoves(reporter); err == nil {
+			if x != 0 || y != 0 {
+				moveOwnWindow(x, y)
+			}
+			return
+		}
+		time.Sleep(glueInterval)
 	}
+	slog.Warn("detached window: native window not found; drag-to-return is unavailable")
 }
 
 // childAssetHandler serves what the window's embedded bundle does not contain by asking the main

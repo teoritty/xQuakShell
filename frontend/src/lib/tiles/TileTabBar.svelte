@@ -11,6 +11,7 @@
     type Tab,
   } from '../../stores/surfaceState';
   import { closeTab } from '../../actions/tabActions';
+  import { detachIfDraggedOut } from '../../actions/detachActions';
   import type { TileGroup } from './types';
   import { writeDragPayload } from './dragPayload';
   import { activeTileDrag } from '../../stores/tileLayout';
@@ -52,8 +53,10 @@
     activeTileDrag.set({ tabId, sourceTileId: tile.id });
   }
 
-  function onDragEnd() {
+  function onDragEnd(e: DragEvent, tabId: string) {
     activeTileDrag.set(null);
+    // No tile accepted the drop. If it ended beside the window, the tab becomes a window there.
+    if (e.dataTransfer?.dropEffect === 'none') void detachIfDraggedOut(tabId);
   }
 </script>
 
@@ -64,7 +67,7 @@
       class:active={tile.activeTabId === entry.id}
       draggable="true"
       on:dragstart={(e) => onDragStart(e, entry.id)}
-      on:dragend={onDragEnd}
+      on:dragend={(e) => onDragEnd(e, entry.id)}
       on:click={() => activate(entry.id)}
       on:keydown={(e) => e.key === 'Enter' && activate(entry.id)}
       role="tab"

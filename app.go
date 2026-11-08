@@ -642,3 +642,7 @@ func (a *App) DetachTab(req presentation.DetachRequestDTO) error {
 func (a *App) AckDetachedTabReturned(tabID string) {
 	a.api.AckDetachedTabReturned(tabID)
 }
+
+func (a *App) DetachDropPoint() presentation.DropPointDTO {
+	return a.api.DetachDropPoint()
+}

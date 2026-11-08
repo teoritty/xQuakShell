@@ -33,6 +33,7 @@
   // surface (ADR-015) — so they route through the tab layer, not the session one.
   import { focusNextTab, focusPrevTab, closeActiveTab } from './actions/tabActions';
   import { startDetachedTabs } from './actions/detachActions';
+  import DetachDropOverlay from './lib/DetachDropOverlay.svelte';
   import { getSettings, applyAppearanceSettings } from './actions/settingsActions';
   import { parseHotkeyEvent } from './hotkeys/hotkeys';
   import WelcomeScreen from './lib/WelcomeScreen.svelte';
@@ -297,6 +298,7 @@
 
 <ErrorDialog />
 <ConflictDialog />
+<DetachDropOverlay />
 
 <!--
   Outside the vault gate on purpose. A key is handed over on three occasions - creating a vault,

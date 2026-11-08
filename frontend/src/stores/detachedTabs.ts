@@ -7,6 +7,9 @@ import { writable, get } from 'svelte/store';
 
 export const detachedTabIds = writable<Set<string>>(new Set());
 
+/** True while a detached window is being dragged over this one: releasing it here returns its tab. */
+export const returnDropHover = writable(false);
+
 export function isDetached(tabId: string): boolean {
   return get(detachedTabIds).has(tabId);
 }

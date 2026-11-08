@@ -8,17 +8,19 @@ import { get } from 'svelte/store';
 import { activeTabId, sessions } from '../stores/appState';
 import { surfaces, resolveTab, tabTitle, type Tab } from '../stores/surfaceState';
 import { localTerminals } from '../stores/localTerminalState';
-import { detachedTabIds, isDetached, markDetached, markReturned } from '../stores/detachedTabs';
+import { detachedTabIds, isDetached, markDetached, markReturned, returnDropHover } from '../stores/detachedTabs';
 import { moveTabToTile } from '../stores/tileLayout';
 import { captureParts, stageSnapshot, type TabSnapshot } from '../terminal/tabSnapshot';
 import { serializeTerminal } from '../lib/terminalSnapshot';
 import { disposeTerminal } from '../lib/terminalPool';
 import { getRuntime } from '../backend/context';
-import { prepareDetachTab, detachTabRpc, ackDetachedTabReturned } from '../api/detach';
+import { prepareDetachTab, detachTabRpc, ackDetachedTabReturned, detachDropPoint } from '../api/detach';
 import { openSession } from './sessionActions';
 
 /** Emitted by the main process when a tab comes back; mirrors detachwin.EventTabReturned. */
 export const EVENT_TAB_RETURNED = 'DetachedTabReturned';
+/** A detached window is dragged over this one, or left it; mirrors detachwin.EventDragHover. */
+export const EVENT_DRAG_HOVER = 'DetachedDragHover';
 
 export interface ReturnedTab {
   tabId: string;
@@ -73,6 +75,16 @@ export async function detachTab(tabId: string, at?: { x: number; y: number }): P
   }
 }
 
+/**
+ * The end of a tab drag that left the page. The webview cannot tell where outside itself the drag
+ * ended, so the backend reads the pointer; only a drop beside the main window detaches, and a drag
+ * abandoned over it stays an ordinary tile move.
+ */
+export async function detachIfDraggedOut(tabId: string): Promise<void> {
+  const p = await detachDropPoint();
+  if (p?.outside) await detachTab(tabId, { x: p.x, y: p.y });
+}
+
 /** How long "open in separate window" waits for a connection to come up before leaving it be. */
 const CONNECT_WAIT_MS = 120_000;
 
@@ -111,13 +123,16 @@ export async function openConnectionInWindow(connectionId: string): Promise<void
 /** The tile under a screen point, or '' when the point is not over one of this window's tiles. */
 function tileAtScreenPoint(x: number, y: number): string {
   if ((x === 0 && y === 0) || typeof document === 'undefined') return '';
+  // The point is in physical pixels (GetCursorPos); the page measures in CSS pixels.
+  const dpr = window.devicePixelRatio || 1;
   const frameX = (window.outerWidth - window.innerWidth) / 2;
   const frameTop = window.outerHeight - window.innerHeight - frameX;
-  const el = document.elementFromPoint(x - window.screenX - frameX, y - window.screenY - frameTop);
+  const el = document.elementFromPoint(x / dpr - window.screenX - frameX, y / dpr - window.screenY - frameTop);
   return (el?.closest('[data-tile-id]') as HTMLElement | null)?.dataset.tileId ?? '';
 }
 
 export async function handleTabReturned(e: ReturnedTab): Promise<void> {
+  returnDropHover.set(false);
   if (!e?.tabId) return;
   if (e.snapshot && resolveTab(e.tabId)) stageSnapshot(e.tabId, e.snapshot);
   markReturned(e.tabId);
@@ -147,9 +162,13 @@ export function watchDetachedTabs(): () => void {
 /** Wires the main window's side of detached windows; called once by App. */
 export function startDetachedTabs(): () => void {
   const stopWatching = watchDetachedTabs();
-  const off = getRuntime()?.EventsOn(EVENT_TAB_RETURNED, (e: ReturnedTab) => void handleTabReturned(e));
+  const rt = getRuntime();
+  const offs = [
+    rt?.EventsOn(EVENT_TAB_RETURNED, (e: ReturnedTab) => void handleTabReturned(e)),
+    rt?.EventsOn(EVENT_DRAG_HOVER, (e: { inside?: boolean }) => returnDropHover.set(!!e?.inside)),
+  ];
   return () => {
     stopWatching();
-    if (typeof off === 'function') off();
+    for (const off of offs) if (typeof off === 'function') off();
   };
 }

@@ -89,6 +89,29 @@ func TestDetachTabWithoutHubFailsCleanly(t *testing.T) {
 	a.returnDetachedTabs()
 }
 
+func TestDetachDropPointClassifiesThePointer(t *testing.T) {
+	main := detachwin.Rect{Left: 0, Top: 0, Right: 1000, Bottom: 800}
+	cases := []struct {
+		x, y    int
+		known   bool
+		outside bool
+		why     string
+	}{
+		{1500, 300, true, true, "a pointer beside the main window detaches the dragged tab there"},
+		{500, 300, true, false, "a drop inside the main window is an ordinary tile move"},
+		{0, 0, false, false, "with no pointer position nothing may be detached on a guess"},
+	}
+	for _, c := range cases {
+		got := dropPointFrom(c.x, c.y, c.known, main, true)
+		if got.Outside != c.outside {
+			t.Errorf("dropPointFrom(%d,%d,known=%v).Outside = %v, want %v; %s", c.x, c.y, c.known, got.Outside, c.outside, c.why)
+		}
+	}
+	if got := dropPointFrom(1500, 300, true, detachwin.Rect{}, false); got.Outside {
+		t.Error("an unknown main window rect (minimized, Linux) must never count as 'outside'")
+	}
+}
+
 func TestLockReturnsDetachedTabsFirst(t *testing.T) {
 	a, d := detachAPI(true)
 	a.returnDetachedTabs()

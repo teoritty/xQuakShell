@@ -942,6 +942,22 @@ export namespace wails {
 	}
 	
 	
+	export class DropPointDTO {
+	    x: number;
+	    y: number;
+	    outside: boolean;
+	
+	    static createFrom(source: any = {}) {
+	        return new DropPointDTO(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.x = source["x"];
+	        this.y = source["y"];
+	        this.outside = source["outside"];
+	    }
+	}
 	export class EnableSyncRequest {
 	    serverUrl: string;
 	    identityKey: string;

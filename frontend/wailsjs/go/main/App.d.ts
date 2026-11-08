@@ -81,6 +81,8 @@ export function DeployKey(arg1:string,arg2:string):Promise<wails.DeployResultDTO
 
 export function DescribeDiscoveryNode(arg1:string,arg2:string,arg3:string):Promise<wails.NodeDetailsDTO>;
 
+export function DetachDropPoint():Promise<wails.DropPointDTO>;
+
 export function DetachTab(arg1:wails.DetachRequestDTO):Promise<void>;
 
 export function DisableAuditSecretLogging():Promise<void>;

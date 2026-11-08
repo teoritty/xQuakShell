@@ -23,6 +23,16 @@ export function detachTabRpc(req: DetachRequest): Promise<void> {
   return callBackendVoid('Open in separate window', (app) => app.DetachTab(req as any), { rethrow: true });
 }
 
+export interface DropPoint {
+  x: number;
+  y: number;
+  outside: boolean;
+}
+
+export function detachDropPoint(): Promise<DropPoint> {
+  return callBackend('Open in separate window', { x: 0, y: 0, outside: false }, (app) => app.DetachDropPoint());
+}
+
 export function ackDetachedTabReturned(tabId: string): Promise<void> {
   return callBackend('Return tab', undefined as void, (app) => app.AckDetachedTabReturned(tabId));
 }
