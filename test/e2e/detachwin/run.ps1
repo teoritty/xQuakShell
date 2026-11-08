@@ -27,15 +27,19 @@ New-Item -ItemType Directory $src, $run | Out-Null
 
 # The tree under test, with node_modules borrowed through a junction (removed with rmdir, which
 # does not follow it).
-git -C $repo archive --format=tar HEAD | tar -x -C $src
+# Through a file: Windows PowerShell re-encodes a binary pipeline and tar then refuses the stream.
+git -C $repo archive --format=tar -o "$work\src.tar" HEAD
+tar -xf "$work\src.tar" -C $src
 New-Item -ItemType Junction -Path "$src\frontend\node_modules" -Target "$repo\frontend\node_modules" | Out-Null
 
 # The patched webview2, from the module cache at the version go.mod requires.
 Push-Location $src
 $wv = (go list -m -f '{{.Dir}}' github.com/wailsapp/go-webview2)
 Copy-Item $wv "$work\gowv2" -Recurse
-Get-ChildItem "$work\gowv2" -Recurse | ForEach-Object { $_.IsReadOnly = $false }
+# The module cache is read-only, and so is everything copied out of it.
+Get-ChildItem "$work\gowv2" -Recurse -File | ForEach-Object { $_.IsReadOnly = $false }
 node "$here\patch-gowv2.mjs" "$work\gowv2\pkg\edge\chromium.go"
+if ($LASTEXITCODE -ne 0) { throw 'go-webview2 could not be patched' }
 go mod edit "-replace=github.com/wailsapp/go-webview2=$work\gowv2"
 
 # Frontend first: `wails build -s` embeds whatever frontend/dist holds.
