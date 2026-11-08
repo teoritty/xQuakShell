@@ -8,6 +8,7 @@ import { stageSnapshot, type TabKind } from '../terminal/tabSnapshot';
 import { getDetachedControls } from '../backend/detachedContext';
 import { captureTabSnapshot } from './detachActions';
 import { closeTab } from './tabActions';
+import { reportActivity } from '../api/activity';
 
 export interface DetachedTab {
   tabId: string;
@@ -59,6 +60,30 @@ export async function returnToMain(at?: { x: number; y: number }): Promise<void>
 export async function disconnectAndClose(tabId: string): Promise<void> {
   await closeTab(tabId);
   await getDetachedControls()?.CloseWindow();
+}
+
+/** At most one activity report per this long; each keystroke is already its own backend call. */
+const ACTIVITY_REPORT_MS = 5_000;
+
+/**
+ * Reports typing and clicks in this window to the idle lockout. The main window reports its own;
+ * without this, working for the whole idle timeout in a detached terminal would lock the vault - and
+ * close the session - under the user's fingers.
+ */
+export function watchActivity(target: EventTarget, now: () => number = Date.now): () => void {
+  let last = -Infinity;
+  const onActivity = () => {
+    const t = now();
+    if (t - last < ACTIVITY_REPORT_MS) return;
+    last = t;
+    void reportActivity();
+  };
+  target.addEventListener('keydown', onActivity, true);
+  target.addEventListener('click', onActivity, true);
+  return () => {
+    target.removeEventListener('keydown', onActivity, true);
+    target.removeEventListener('click', onActivity, true);
+  };
 }
 
 /**

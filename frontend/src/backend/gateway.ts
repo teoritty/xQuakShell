@@ -118,6 +118,8 @@ export interface AppGateway extends SyncGateway, TeamGateway {
 
   AckDetachedTabReturned(arg1: string): Promise<void>;
 
+  CancelDetachTab(arg1: string): Promise<void>;
+
   DetachDropPoint(): Promise<wails.DropPointDTO>;
 
   CopyLocalPath(arg1: string, arg2: string): Promise<void>;

@@ -13,6 +13,7 @@ import {
   bootDetachedWindow,
   disconnectAndClose,
   returnToMain,
+  watchActivity,
   watchOwnTab,
 } from './detachedWindowActions';
 
@@ -133,7 +134,25 @@ async function testWindowStaysWhileItsTabLives() {
   assert(!calls.some((c) => c.method === 'CloseWindow'), 'unrelated store changes must not close the window');
 }
 
+async function testActivityInTheWindowKeepsTheVaultUnlocked() {
+  const fake = reset();
+  fake.program('ReportActivity', undefined);
+  const target = new EventTarget();
+  let now = 1_000;
+  const stop = watchActivity(target, () => now);
+  target.dispatchEvent(new Event('keydown'));
+  target.dispatchEvent(new Event('keydown'));
+  now += 10_000;
+  target.dispatchEvent(new Event('click'));
+  stop();
+  target.dispatchEvent(new Event('keydown'));
+  const n = fake.calls.filter((c) => c.method === 'ReportActivity').length;
+  assert(n === 2, `ReportActivity called ${n} times, want 2: typing in a detached window is activity for the idle lock, ` +
+    'reported at most every few seconds rather than per keystroke');
+}
+
 async function run() {
+  await testActivityInTheWindowKeepsTheVaultUnlocked();
   await testBootShowsTheTabItWasHanded();
   await testBootWithoutATabReturnsNull();
   await testSnapshotRequestIsAnswered();

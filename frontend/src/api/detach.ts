@@ -23,6 +23,10 @@ export function detachTabRpc(req: DetachRequest): Promise<void> {
   return callBackendVoid('Open in separate window', (app) => app.DetachTab(req as any), { rethrow: true });
 }
 
+export function cancelDetachTab(tabId: string): Promise<void> {
+  return callBackendVoid('Open in separate window', (app) => app.CancelDetachTab(tabId));
+}
+
 export interface DropPoint {
   x: number;
   y: number;

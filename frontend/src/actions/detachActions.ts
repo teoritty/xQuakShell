@@ -14,7 +14,7 @@ import { captureParts, stageSnapshot, type TabSnapshot } from '../terminal/tabSn
 import { serializeTerminal } from '../lib/terminalSnapshot';
 import { disposeTerminal } from '../lib/terminalPool';
 import { getRuntime } from '../backend/context';
-import { prepareDetachTab, detachTabRpc, ackDetachedTabReturned, detachDropPoint } from '../api/detach';
+import { prepareDetachTab, detachTabRpc, ackDetachedTabReturned, detachDropPoint, cancelDetachTab } from '../api/detach';
 import { openSession } from './sessionActions';
 
 /** Emitted by the main process when a tab comes back; mirrors detachwin.EventTabReturned. */
@@ -51,7 +51,8 @@ export async function captureTabSnapshot(tabId: string, tab: NonNullable<Tab>): 
  */
 function placement(at?: { x: number; y: number }) {
   if (!at) return { x: 0, y: 0, width: 0, height: 0 };
-  return { x: Math.max(0, Math.round(at.x) - 120), y: Math.max(0, Math.round(at.y) - 16), width: 0, height: 0 };
+  // Not clamped at zero: a monitor left of or above the primary has negative coordinates.
+  return { x: Math.round(at.x) - 120, y: Math.round(at.y) - 16, width: 0, height: 0 };
 }
 
 export async function detachTab(tabId: string, at?: { x: number; y: number }): Promise<void> {
@@ -59,8 +60,10 @@ export async function detachTab(tabId: string, at?: { x: number; y: number }): P
   const tab = resolveTab(tabId);
   if (!tab) return;
   inFlight.add(tabId);
+  let prepared = false;
   try {
     await prepareDetachTab(tabId);
+    prepared = true;
     const snapshot = await captureTabSnapshot(tabId, tab);
     await detachTabRpc({ tabId, kind: tab.kind, title: tabTitle(tab), snapshot, ...placement(at) });
     markDetached(tabId);
@@ -69,7 +72,9 @@ export async function detachTab(tabId: string, at?: { x: number; y: number }): P
     // it has its own, and a return rebuilds this one from that window's snapshot.
     disposeTerminal(tabId);
   } catch {
-    // callBackend already showed the error; the tab simply stays where it was.
+    // callBackend already showed the error; the tab stays where it was, and the output the hub
+    // started holding at Prepare comes back to it now rather than when the preparation lapses.
+    if (prepared) await cancelDetachTab(tabId);
   } finally {
     inFlight.delete(tabId);
   }
@@ -134,8 +139,14 @@ function tileAtScreenPoint(x: number, y: number): string {
 export async function handleTabReturned(e: ReturnedTab): Promise<void> {
   returnDropHover.set(false);
   if (!e?.tabId) return;
-  if (e.snapshot && resolveTab(e.tabId)) stageSnapshot(e.tabId, e.snapshot);
   markReturned(e.tabId);
+  if (!resolveTab(e.tabId)) {
+    // Its session ended while it was away. Nothing to show and nothing to focus; the hub is still
+    // told, so it stops holding output for an id that will never be acknowledged otherwise.
+    await ackDetachedTabReturned(e.tabId);
+    return;
+  }
+  if (e.snapshot) stageSnapshot(e.tabId, e.snapshot);
   const tile = tileAtScreenPoint(e.dropX, e.dropY);
   if (tile) moveTabToTile(e.tabId, tile);
   activeTabId.set(e.tabId);

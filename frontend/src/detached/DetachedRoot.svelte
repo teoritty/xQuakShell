@@ -26,6 +26,7 @@
     bootDetachedWindow,
     disconnectAndClose,
     returnToMain,
+    watchActivity,
     watchOwnTab,
     type DetachedTab,
   } from '../actions/detachedWindowActions';
@@ -58,6 +59,7 @@
     listen(EVENT_SNAPSHOT_REQUESTED, () => void answerSnapshotRequest(id));
     listen(EVENT_CLOSE_REQUESTED, () => (askClose = true));
     cleanups.push(watchOwnTab(id));
+    cleanups.push(watchActivity(document));
     // Ready releases the output that arrived while the tab travelled. The views are mounted by
     // now, and anything they have not consumed yet waits in the pending buffer behind the screen
     // the snapshot restored.

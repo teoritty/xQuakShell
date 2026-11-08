@@ -42,6 +42,7 @@ function reset(): FakeGateway {
   fake.program('PrepareDetachTab', undefined);
   fake.program('DetachTab', undefined);
   fake.program('AckDetachedTabReturned', undefined);
+  fake.program('CancelDetachTab', undefined);
   setGateway(fake);
   return fake;
 }
@@ -188,7 +189,40 @@ async function testDragOverLightsTheWindowUntilReturn() {
   setRuntime(null);
 }
 
+async function testFailedDetachReleasesThePreparation() {
+  const fake = reset();
+  fake.program('DetachTab', () => {
+    throw new Error('the separate window could not be opened');
+  });
+  sessions.set([session('s1')]);
+  await detachTab('s1');
+  assert(fake.calls.some((c) => c.method === 'CancelDetachTab' && c.args[0] === 's1'),
+    'a detach that failed after Prepare must give the held output back, or the terminal freezes');
+}
+
+async function testReturnOfAnEndedTabKeepsFocus() {
+  const fake = reset();
+  sessions.set([session('s2')]);
+  activeTabId.set('s2');
+  await handleTabReturned({ tabId: 'gone', snapshot: { kind: 'session', tab: {} }, dropX: 0, dropY: 0 });
+  assert(get(activeTabId) === 's2', 'a tab whose session ended while away must not take focus from a live one');
+  assert(fake.calls.some((c) => c.method === 'AckDetachedTabReturned' && c.args[0] === 'gone'),
+    'the hub is still told, so it stops holding output for that id');
+}
+
+async function testDropOnAMonitorLeftOfThePrimary() {
+  const fake = reset();
+  fake.program('DetachDropPoint', { x: -1600, y: -200, outside: true });
+  sessions.set([session('s1')]);
+  await detachIfDraggedOut('s1');
+  const req = fake.calls.find((c) => c.method === 'DetachTab')?.args[0] as any;
+  assert(req && req.x < -1000 && req.y < 0, `window placed at (${req?.x},${req?.y}); a monitor left of or above the primary has negative coordinates`);
+}
+
 async function run() {
+  await testFailedDetachReleasesThePreparation();
+  await testReturnOfAnEndedTabKeepsFocus();
+  await testDropOnAMonitorLeftOfThePrimary();
   await testDragOverLightsTheWindowUntilReturn();
   await testDragOutsideDetachesAtThePointer();
   await testDragInsideIsAnOrdinaryMove();
