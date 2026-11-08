@@ -3,6 +3,7 @@ package wails
 import (
 	"context"
 	"log/slog"
+	"sync/atomic"
 
 	wailsrt "github.com/wailsapp/wails/v2/pkg/runtime"
 
@@ -73,6 +74,7 @@ type AppAPI struct {
 	bindings                    BindingCommands
 	pluginOffers                PluginOfferCommands
 	pluginData                  PluginDataCommands
+	eventSink                   atomic.Pointer[EventSink] // detached windows (ADR-024); see emit.go
 }
 
 // NewAppAPI creates a new AppAPI with the given dependencies.
