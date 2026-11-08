@@ -11,6 +11,9 @@ type queued struct {
 	name string
 	data any
 	raw  json.RawMessage
+	// routed marks per-tab output, the only kind a crashed window's replay may carry: a broadcast
+	// already reached the main window when it was emitted.
+	routed bool
 }
 
 func (q queued) frame() Frame { return Frame{Kind: KindEvent, Event: q.name, Data: q.raw} }

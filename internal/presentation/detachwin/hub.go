@@ -75,11 +75,46 @@ type HubOptions struct {
 	// MainWindowRect says where the main window is on screen, for dropping a window back onto it.
 	// Nil, or false, where the platform cannot tell.
 	MainWindowRect func() (Rect, bool)
+	// OrderedMethods are run one at a time, in arrival order, per window. Keystrokes are the
+	// reason: every other call runs on its own goroutine, and two of those may finish in either
+	// order - harmless for a directory listing, a scrambled command line for a terminal.
+	OrderedMethods []string
+}
+
+// Cancel gives back a tab that was prepared but will not be detached after all - the snapshot or
+// the window's launch failed in the main window. Output held for it goes to the main window. A tab
+// that already has a window is not affected.
+func (h *Hub) Cancel(tabID string) {
+	h.mu.Lock()
+	w, ok := h.tabs[tabID]
+	prepared := ok && w.state == statePrepared
+	h.mu.Unlock()
+	if prepared {
+		h.releasePrepared(w)
+	}
+}
+
+// releasePrepared undoes a Prepare, once, whichever of Cancel, the expiry timer or a failed launch
+// gets there first.
+func (h *Hub) releasePrepared(w *window) {
+	h.mu.Lock()
+	if h.tabs[w.tabID] != w || w.state != statePrepared {
+		h.mu.Unlock()
+		return
+	}
+	delete(h.tabs, w.tabID)
+	if w.prepareTimer != nil {
+		w.prepareTimer.Stop()
+	}
+	held := w.queue
+	h.mu.Unlock()
+	h.emitAll(held)
 }
 
 // Hub owns every detached window of the main process (ADR-024).
 type Hub struct {
-	opts HubOptions
+	opts    HubOptions
+	ordered map[string]bool
 
 	mu          sync.Mutex
 	stopped     bool
@@ -96,7 +131,11 @@ func NewHub(o HubOptions) *Hub {
 	if o.AnswerWithin <= 0 {
 		o.AnswerWithin = 2 * time.Second
 	}
-	return &Hub{opts: o, tabs: map[string]*window{}, awaitingAck: map[string][]queued{}}
+	ordered := make(map[string]bool, len(o.OrderedMethods))
+	for _, m := range o.OrderedMethods {
+		ordered[m] = true
+	}
+	return &Hub{opts: o, ordered: ordered, tabs: map[string]*window{}, awaitingAck: map[string][]queued{}}
 }
 
 // Prepare starts holding a tab's output back from the main window, before the main window takes
@@ -111,7 +150,11 @@ func (h *Hub) Prepare(tabID string) error {
 	if _, busy := h.tabs[tabID]; busy {
 		return ErrAlreadyDetached
 	}
-	h.tabs[tabID] = &window{tabID: tabID, state: statePrepared}
+	w := &window{tabID: tabID, state: statePrepared}
+	// A preparation the main window never follows up - it crashed between the two calls, or its
+	// snapshot threw - would otherwise hold the tab's output forever and refuse every retry.
+	w.prepareTimer = time.AfterFunc(h.opts.ReadyTimeout, func() { h.releasePrepared(w) })
+	h.tabs[tabID] = w
 	return nil
 }
 
@@ -132,27 +175,30 @@ func (h *Hub) Detach(req DetachRequest) error {
 		return ErrNotPrepared
 	}
 	w.req = req
+	w.prepareTimer.Stop()
 	w.state = stateStarting
 	h.mu.Unlock()
 
 	child, err := h.opts.Launcher.Launch()
 	if err != nil {
-		h.cancelPrepared(req.TabID)
+		h.mu.Lock()
+		w.state = statePrepared
+		h.mu.Unlock()
+		h.releasePrepared(w)
 		return err
+	}
+	h.mu.Lock()
+	stopped := h.stopped
+	h.mu.Unlock()
+	if stopped {
+		// Stop ran while the process was being created and could not see it to kill it.
+		if err := child.Kill(); err != nil {
+			slog.Debug("detached window kill after stop", "tab", req.TabID, "err", err)
+		}
+		return ErrHubStopped
 	}
 	h.start(w, child)
 	return nil
-}
-
-// cancelPrepared gives the main window back what was held for a tab that never got its window.
-func (h *Hub) cancelPrepared(tabID string) {
-	h.mu.Lock()
-	w := h.tabs[tabID]
-	delete(h.tabs, tabID)
-	h.mu.Unlock()
-	if w != nil {
-		h.emitAll(w.queue)
-	}
 }
 
 // Sink is the AppAPI event sink. It returns true for an event that belongs to a tab outside the
@@ -172,8 +218,13 @@ func (h *Hub) Sink(name string, data any) bool {
 		return h.routeLocked(tab, ev)
 	}
 	for _, w := range h.tabs {
-		if w.state == stateLive {
+		switch w.state {
+		case stateLive:
 			w.sendLocked(h, ev.frame())
+		case stateStarting:
+			// A window still starting must not miss its own session closing or changing state:
+			// it would keep showing a "ready" tab whose session is gone.
+			w.queue = append(w.queue, ev)
 		}
 	}
 	return false
@@ -188,6 +239,7 @@ func (h *Hub) routeLocked(tab string, ev queued) bool {
 	if !ok {
 		return false
 	}
+	ev.routed = true
 	if w.state == stateLive {
 		w.sendLocked(h, ev.frame())
 		w.rememberLocked(ev)
@@ -234,13 +286,21 @@ func (h *Hub) ReturnAll() {
 	}
 	h.mu.Unlock()
 	for _, tab := range prepared {
-		h.cancelPrepared(tab)
+		h.Cancel(tab)
 	}
-	deadline := time.After(h.opts.AnswerWithin)
+	// One deadline for all windows, closed rather than sent on: a time.After channel delivers a
+	// single value, so the second silent window would wait on it forever - and the vault lock
+	// waits on this call.
+	expired := make(chan struct{})
+	timer := time.AfterFunc(h.opts.AnswerWithin, func() { close(expired) })
+	defer timer.Stop()
 	for _, done := range waits {
+		if done == nil {
+			continue // still inside Launch; its tab is handled below once it has a process, or never
+		}
 		select {
 		case <-done:
-		case <-deadline:
+		case <-expired:
 		}
 	}
 	for _, w := range h.snapshotOfWindows() {
@@ -263,13 +323,17 @@ func (h *Hub) Detached() []string {
 func (h *Hub) Stop() {
 	h.mu.Lock()
 	h.stopped = true
-	windows := make([]*window, 0, len(h.tabs))
+	children := make([]Child, 0, len(h.tabs))
 	for _, w := range h.tabs {
-		windows = append(windows, w)
+		if w.child != nil {
+			children = append(children, w.child)
+		}
 	}
 	h.mu.Unlock()
-	for _, w := range windows {
-		w.kill()
+	for _, c := range children {
+		if err := c.Kill(); err != nil {
+			slog.Debug("detached window kill on stop", "err", err)
+		}
 	}
 }
 

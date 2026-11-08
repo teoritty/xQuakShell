@@ -45,6 +45,11 @@ type window struct {
 	finished   bool
 	returned   chan struct{}
 	readyTimer *time.Timer
+	// prepareTimer releases a preparation never followed by Detach; returnTimer finishes a return
+	// whose snapshot never arrives. Either would otherwise leave the tab shown nowhere.
+	prepareTimer *time.Timer
+	returnTimer  *time.Timer
+	lane         chan Frame // OrderedMethods calls, answered one at a time
 
 	queue       []queued
 	replay      []queued
@@ -65,10 +70,17 @@ func (h *Hub) start(w *window, child Child) {
 	w.returned = make(chan struct{})
 	w.out <- Frame{Kind: KindControl, Method: ControlInit, Data: initData}
 	w.readyTimer = time.AfterFunc(h.opts.ReadyTimeout, func() { h.readyExpired(w) })
+	w.lane = make(chan Frame, laneFrames)
+	lane := w.lane
 	h.mu.Unlock()
 
 	safego.GoNamed("detachwin.write", func() { w.writeLoop() })
 	safego.GoNamed("detachwin.read", func() { h.readLoop(w) })
+	safego.GoNamed("detachwin.lane", func() {
+		for call := range lane {
+			h.answer(w, call)
+		}
+	})
 }
 
 func (w *window) writeLoop() {
@@ -100,7 +112,7 @@ func (h *Hub) readLoop(w *window) {
 func (h *Hub) handle(w *window, f Frame) {
 	switch {
 	case f.Kind == KindCall:
-		safego.GoNamed("detachwin.call", func() { h.answer(w, f) })
+		h.dispatchCall(w, f)
 	case f.Kind != KindControl:
 		slog.Warn("detached window sent an unexpected frame", "tab", w.tabID, "kind", f.Kind)
 	case f.Method == ControlReady:
@@ -123,23 +135,6 @@ func (h *Hub) handle(w *window, f Frame) {
 	}
 }
 
-func (h *Hub) answer(w *window, call Frame) {
-	var res json.RawMessage
-	var err error
-	if call.Method == AssetMethod {
-		res, err = h.serveAsset(call.Args)
-	} else {
-		res, err = h.opts.Dispatcher.Call(call.Method, call.Args)
-	}
-	reply := Frame{Kind: KindResult, ID: call.ID, Result: res}
-	if err != nil {
-		reply.Result, reply.Error = nil, err.Error()
-	}
-	h.mu.Lock()
-	w.sendLocked(h, reply)
-	h.mu.Unlock()
-}
-
 func (h *Hub) markReady(w *window) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
@@ -150,7 +145,9 @@ func (h *Hub) markReady(w *window) {
 	w.state = stateLive
 	for _, ev := range w.queue {
 		w.sendLocked(h, ev.frame())
-		w.rememberLocked(ev)
+		if ev.routed {
+			w.rememberLocked(ev)
+		}
 	}
 	w.queue = nil
 }
@@ -188,6 +185,9 @@ func (w *window) beginReturnLocked(h *Hub, dropX, dropY int) {
 	w.state = stateReturning
 	w.dropX, w.dropY = dropX, dropY
 	w.sendLocked(h, Frame{Kind: KindControl, Method: ControlSnapshot})
+	// A window that cannot answer - its snapshot is over the frame limit, its view is gone - must
+	// not leave the tab shown nowhere with its output piling up here.
+	w.returnTimer = time.AfterFunc(h.opts.AnswerWithin, func() { h.finishReturn(w, nil) })
 }
 
 // finishReturn hands the tab to the main window. A nil snapshot means the window could not give
@@ -200,7 +200,11 @@ func (h *Hub) finishReturn(w *window, snapshot json.RawMessage) {
 	}
 	w.finished, w.closed = true, true
 	close(w.out)
+	close(w.lane)
 	w.readyTimer.Stop()
+	if w.returnTimer != nil {
+		w.returnTimer.Stop()
+	}
 	if h.tabs[w.tabID] == w {
 		delete(h.tabs, w.tabID)
 	}
@@ -209,6 +213,9 @@ func (h *Hub) finishReturn(w *window, snapshot json.RawMessage) {
 		snapshot = w.req.Snapshot
 		held = append(append([]queued{}, w.replay...), w.queue...)
 	}
+	// Broadcasts queued for a window that was still starting already reached the main window when
+	// they were emitted; handing them over again would apply each twice.
+	held = routedOnly(held)
 	stopped := h.stopped
 	if !stopped {
 		h.awaitingAck[w.tabID] = append([]queued{}, held...)

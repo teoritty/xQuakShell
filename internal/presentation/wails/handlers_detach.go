@@ -2,7 +2,7 @@ package wails
 
 import (
 	"errors"
-	"fmt"
+	"log/slog"
 	"sync/atomic"
 
 	"xquakshell/internal/presentation/detachwin"
@@ -12,6 +12,7 @@ import (
 type DetachCommands interface {
 	Prepare(tabID string) error
 	Detach(req detachwin.DetachRequest) error
+	Cancel(tabID string)
 	AckReturned(tabID string)
 	ReturnAll()
 	Stop()
@@ -21,7 +22,20 @@ var (
 	errDetachUnavailable = errors.New("separate windows are not available")
 	errDetachLocked      = errors.New("unlock the vault to open a tab in a separate window")
 	errDetachBadTab      = errors.New("this tab cannot be opened in a separate window")
+	errDetachAlready     = errors.New("this tab is already in a separate window")
+	errDetachFailed      = errors.New("the separate window could not be opened")
 )
+
+// detachError maps what the hub returns to what the user is told (CLAUDE.md §5.2): the one case
+// the user can act on keeps its meaning, everything else - a missing executable, a pipe that
+// failed - is logged and becomes a single message.
+func detachError(op string, err error) error {
+	if errors.Is(err, detachwin.ErrAlreadyDetached) {
+		return errDetachAlready
+	}
+	slog.Warn("detach failed", "op", op, "err", err)
+	return errDetachFailed
+}
 
 // detachedWindows is the AppAPI's link to the detached-window hub: the sink every event is offered
 // to first, and the commands the bound methods forward to. Both stay unset in a build or test
@@ -49,9 +63,18 @@ func (a *AppAPI) PrepareDetachTab(tabID string) error {
 		return err
 	}
 	if err := a.windows.cmds.Prepare(tabID); err != nil {
-		return fmt.Errorf("prepare detach: %w", err)
+		return detachError("prepare", err)
 	}
 	return nil
+}
+
+// CancelDetachTab gives a prepared tab back to the main window when its detach will not happen -
+// the snapshot failed, or DetachTab refused - so its output is not held until the preparation
+// lapses.
+func (a *AppAPI) CancelDetachTab(tabID string) {
+	if a.windows.cmds != nil {
+		a.windows.cmds.Cancel(tabID)
+	}
 }
 
 // DetachTab opens the separate window for a prepared tab.
@@ -63,7 +86,7 @@ func (a *AppAPI) DetachTab(req DetachRequestDTO) error {
 		return errDetachBadTab
 	}
 	if err := a.windows.cmds.Detach(detachRequestFromDTO(req)); err != nil {
-		return fmt.Errorf("open separate window: %w", err)
+		return detachError("open", err)
 	}
 	return nil
 }

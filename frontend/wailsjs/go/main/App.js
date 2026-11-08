@@ -30,6 +30,10 @@ export function BindCredential(arg1) {
   return window['go']['main']['App']['BindCredential'](arg1);
 }
 
+export function CancelDetachTab(arg1) {
+  return window['go']['main']['App']['CancelDetachTab'](arg1);
+}
+
 export function CancelPassphrase(arg1) {
   return window['go']['main']['App']['CancelPassphrase'](arg1);
 }

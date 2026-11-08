@@ -2,27 +2,32 @@ package wails
 
 import (
 	"errors"
+	"strings"
 	"testing"
 
 	"xquakshell/internal/presentation/detachwin"
 )
 
 type fakeDetach struct {
-	prepared  []string
-	detached  []detachwin.DetachRequest
-	acked     []string
-	returnAll int
-	stopped   int
+	prepared   []string
+	detached   []detachwin.DetachRequest
+	acked      []string
+	cancelled  []string
+	returnAll  int
+	stopped    int
+	prepareErr error
+	detachErr  error
 }
 
 func (f *fakeDetach) Prepare(tabID string) error {
 	f.prepared = append(f.prepared, tabID)
-	return nil
+	return f.prepareErr
 }
 func (f *fakeDetach) Detach(req detachwin.DetachRequest) error {
 	f.detached = append(f.detached, req)
-	return nil
+	return f.detachErr
 }
+func (f *fakeDetach) Cancel(tabID string)      { f.cancelled = append(f.cancelled, tabID) }
 func (f *fakeDetach) AckReturned(tabID string) { f.acked = append(f.acked, tabID) }
 func (f *fakeDetach) ReturnAll()               { f.returnAll++ }
 func (f *fakeDetach) Stop()                    { f.stopped++ }
@@ -109,6 +114,29 @@ func TestDetachDropPointClassifiesThePointer(t *testing.T) {
 	}
 	if got := dropPointFrom(1500, 300, true, detachwin.Rect{}, false); got.Outside {
 		t.Error("an unknown main window rect (minimized, Linux) must never count as 'outside'")
+	}
+}
+
+func TestCancelDetachTabReachesTheHub(t *testing.T) {
+	a, d := detachAPI(true)
+	a.CancelDetachTab("s1")
+	if len(d.cancelled) != 1 || d.cancelled[0] != "s1" {
+		t.Errorf("hub saw cancels %v; a failed detach must release the held output", d.cancelled)
+	}
+	(&AppAPI{}).CancelDetachTab("s1") // without a hub: no panic
+}
+
+func TestDetachErrorsAreUserSafe(t *testing.T) {
+	a, d := detachAPI(true)
+	d.prepareErr = detachwin.ErrAlreadyDetached
+	err := a.PrepareDetachTab("s1")
+	if !errors.Is(err, errDetachAlready) {
+		t.Errorf("Prepare of a detached tab = %v, want errDetachAlready", err)
+	}
+	d.prepareErr, d.detachErr = nil, errors.New("start detached window: exec: file not found")
+	err = a.DetachTab(DetachRequestDTO{TabID: "s2", Kind: "session"})
+	if !errors.Is(err, errDetachFailed) || strings.Contains(err.Error(), "exec") {
+		t.Errorf("Detach error = %q; launch internals must not reach the UI (§5.2)", err)
 	}
 }
 

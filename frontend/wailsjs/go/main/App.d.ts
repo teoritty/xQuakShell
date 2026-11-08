@@ -17,6 +17,8 @@ export function ApplyDiscoveryNodeDetails(arg1:string,arg2:string,arg3:string,ar
 
 export function BindCredential(arg1:wails.CredentialBindingDTO):Promise<void>;
 
+export function CancelDetachTab(arg1:string):Promise<void>;
+
 export function CancelPassphrase(arg1:string):Promise<void>;
 
 export function CancelPluginDialog(arg1:string):Promise<void>;

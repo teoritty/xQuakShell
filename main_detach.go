@@ -13,7 +13,15 @@ import (
 // detachDenied are the bound methods a detached window may not call through the hub. A window
 // opening or returning other windows would be a second hub with no owner; the rest of the facade
 // is the same surface the main window has, since the window runs the same frontend (ADR-024).
-var detachDenied = []string{"PrepareDetachTab", "DetachTab", "AckDetachedTabReturned", "DetachDropPoint"}
+var detachDenied = []string{"PrepareDetachTab", "DetachTab", "CancelDetachTab", "AckDetachedTabReturned", "DetachDropPoint"}
+
+// detachOrdered are run one at a time per window: a window's keystrokes and resizes must reach the
+// session in the order they were made.
+var detachOrdered = []string{
+	"SendTerminalInput", "TerminalResize",
+	"SendLocalTerminalInput", "ResizeLocalTerminal",
+	"SendSurfaceInput", "ResizeSurface",
+}
 
 // wireDetachedWindows gives the application its detached-window hub.
 func wireDetachedWindows(app *App) {
@@ -30,6 +38,7 @@ func wireDetachedWindows(app *App) {
 		},
 		Assets:         app.pluginAssetHandler(),
 		MainWindowRect: detachwin.MainWindowRect,
+		OrderedMethods: detachOrdered,
 	})
 	app.api.SetEventSink(hub.Sink)
 	app.api.SetDetachCommands(hub)

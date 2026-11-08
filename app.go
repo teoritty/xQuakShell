@@ -643,6 +643,10 @@ func (a *App) AckDetachedTabReturned(tabID string) {
 	a.api.AckDetachedTabReturned(tabID)
 }
 
+func (a *App) CancelDetachTab(tabID string) {
+	a.api.CancelDetachTab(tabID)
+}
+
 func (a *App) DetachDropPoint() presentation.DropPointDTO {
 	return a.api.DetachDropPoint()
 }
