@@ -31,6 +31,8 @@
   let open = false;
   let busy = false;
   let title = 'Install plugin';
+  /** The previewed plugin's name, carried on 'installed' so the screen can say what just landed. */
+  let pluginName = '';
   let summary: string[] = [];
   let consents: ConsentItem[] = [];
   let warnings: TrustWarning[] = [];
@@ -74,6 +76,7 @@
   ) {
     try {
       const preview = await previewGitHubPluginInstall(source.id, releaseTag);
+      pluginName = preview.name;
       title = `Install ${preview.name}`;
       summary = githubInstallPreviewLines(preview.name, preview.releaseTag, preview.version, $t);
       consents = requiredConsents(preview);
@@ -93,6 +96,7 @@
   export async function fromPath(path: string) {
     try {
       const preview = await previewPluginInstall(path);
+      pluginName = preview.name;
       title = `Install ${preview.name}`;
       summary = [preview.name, `Version: ${preview.version}`, path];
       consents = requiredConsents(preview);
@@ -115,6 +119,7 @@
     try {
       const preview = await previewSyncPluginOfferRpc(pluginId);
       if (!preview) throw new Error('Sync is unavailable.');
+      pluginName = preview.name;
       title = `Install ${preview.name}`;
       summary = githubInstallPreviewLines(preview.name, preview.releaseTag, preview.version, $t);
       consents = requiredConsents(preview);
@@ -139,7 +144,7 @@
       dispatch('mismatch', { pluginId, answers });
       return;
     }
-    dispatch('installed', { plugins: await listPlugins() });
+    dispatch('installed', { plugins: await listPlugins(), name: pluginName });
   }
 
   async function confirm(answers: ConsentAnswers) {
@@ -155,7 +160,7 @@
           ? await installFromSource(pending.sourceId, pending.tag, answers)
           : await installFromPath(pending.path, answers);
       reset();
-      dispatch('installed', { plugins });
+      dispatch('installed', { plugins, name: pluginName });
     } catch (e) {
       // The dialog stays open on failure: the consents are still ticked, so a retry after a
       // transient error does not make the user re-read and re-grant every permission.
