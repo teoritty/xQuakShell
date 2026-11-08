@@ -10,6 +10,7 @@
   import { localTerminals } from '../../stores/localTerminalState';
   import TileTabBar from './TileTabBar.svelte';
   import TileDropOverlay from './TileDropOverlay.svelte';
+  import DetachTabButton from './DetachTabButton.svelte';
   import {
     tileLayout,
     activeTileDrag,
@@ -154,6 +155,7 @@
     <div class="tile-tabs">
       <TileTabBar {tile} />
     </div>
+    <DetachTabButton tabId={tile.activeTabId} />
     {#if showFilesToggle}
       <button
         class="tile-action"

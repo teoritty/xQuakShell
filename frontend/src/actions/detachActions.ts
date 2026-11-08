@@ -15,6 +15,7 @@ import { serializeTerminal } from '../lib/terminalSnapshot';
 import { disposeTerminal } from '../lib/terminalPool';
 import { getRuntime } from '../backend/context';
 import { prepareDetachTab, detachTabRpc, ackDetachedTabReturned } from '../api/detach';
+import { openSession } from './sessionActions';
 
 /** Emitted by the main process when a tab comes back; mirrors detachwin.EventTabReturned. */
 export const EVENT_TAB_RETURNED = 'DetachedTabReturned';
@@ -70,6 +71,41 @@ export async function detachTab(tabId: string, at?: { x: number; y: number }): P
   } finally {
     inFlight.delete(tabId);
   }
+}
+
+/** How long "open in separate window" waits for a connection to come up before leaving it be. */
+const CONNECT_WAIT_MS = 120_000;
+
+/**
+ * Resolves true once the session is ready, false if it fails, closes or takes too long. A
+ * connection that failed stays in the main window: that is where its error and the reconnect
+ * controls are, and an empty new window would only hide them.
+ */
+function whenReady(sessionId: string): Promise<boolean> {
+  return new Promise((resolve) => {
+    let off: () => void = () => {};
+    const timer = setTimeout(() => finish(false), CONNECT_WAIT_MS);
+    function finish(ok: boolean) {
+      clearTimeout(timer);
+      queueMicrotask(() => off());
+      resolve(ok);
+    }
+    off = sessions.subscribe((list) => {
+      const s = list.find((x) => x.sessionId === sessionId);
+      if (!s || s.state === 'error' || s.state === 'closed') finish(false);
+      else if (s.state === 'ready') finish(true);
+    });
+  });
+}
+
+/** The tree's "Open in separate window": move the connection's open session, or connect first. */
+export async function openConnectionInWindow(connectionId: string): Promise<void> {
+  const open = get(sessions).find(
+    (s) => s.connectionId === connectionId && !isDetached(s.sessionId) && s.state !== 'error',
+  );
+  const sessionId = open?.sessionId ?? (await openSession(connectionId));
+  if (!sessionId) return;
+  if (await whenReady(sessionId)) await detachTab(sessionId);
 }
 
 /** The tile under a screen point, or '' when the point is not over one of this window's tiles. */

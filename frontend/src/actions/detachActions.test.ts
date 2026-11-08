@@ -9,7 +9,7 @@ import { tileLayout } from '../stores/tileLayout';
 import { detachedTabIds } from '../stores/detachedTabs';
 import { takeStagedPart } from '../terminal/tabSnapshot';
 import { focusNextTab } from './tabActions';
-import { detachTab, handleTabReturned, watchDetachedTabs } from './detachActions';
+import { detachTab, handleTabReturned, openConnectionInWindow, watchDetachedTabs } from './detachActions';
 
 function assert(c: unknown, m: string): void {
   if (!c) throw new Error(m);
@@ -116,7 +116,41 @@ async function testCyclingSkipsDetachedTabs() {
   assert(get(activeTabId) === 's3', `Ctrl+Tab went to ${get(activeTabId)}, want s3; a tab in another window is not in this window's cycle`);
 }
 
+async function testOpenInWindowDetachesAnOpenSession() {
+  const fake = reset();
+  sessions.set([{ ...session('s1'), connectionId: 'conn-1' }]);
+  await openConnectionInWindow('conn-1');
+  assert(!fake.calls.some((c) => c.method === 'OpenSession'), 'an already open connection is moved, not opened twice');
+  assert(get(detachedTabIds).has('s1'), 'its session goes to the new window');
+}
+
+async function testOpenInWindowConnectsFirst() {
+  const fake = reset();
+  fake.program('OpenSession', 's9');
+  const done = openConnectionInWindow('conn-9');
+  await tick();
+  assert(get(sessions).some((s) => s.sessionId === 's9'), 'a closed connection is opened first');
+  assert(!fake.calls.some((c) => c.method === 'DetachTab'), 'nothing moves while it is still connecting');
+  sessions.update((l) => l.map((s) => (s.sessionId === 's9' ? { ...s, state: 'ready' } : s)));
+  await done;
+  assert(get(detachedTabIds).has('s9'), 'once ready, the new session moves to its own window');
+}
+
+async function testOpenInWindowGivesUpOnAFailedConnect() {
+  const fake = reset();
+  fake.program('OpenSession', 's8');
+  const done = openConnectionInWindow('conn-8');
+  await tick();
+  sessions.update((l) => l.map((s) => (s.sessionId === 's8' ? { ...s, state: 'error', errorMessage: 'refused' } : s)));
+  await done;
+  assert(!fake.calls.some((c) => c.method === 'DetachTab'),
+    'a connection that failed stays in the main window, where its error and reconnect controls are');
+}
+
 async function run() {
+  await testOpenInWindowDetachesAnOpenSession();
+  await testOpenInWindowConnectsFirst();
+  await testOpenInWindowGivesUpOnAFailedConnect();
   await testDetachHandsTheTabOver();
   await testDetachTwiceOpensOneWindow();
   await testFailedDetachKeepsTheTab();
