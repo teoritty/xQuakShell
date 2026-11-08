@@ -5,6 +5,7 @@ import (
 	"errors"
 	"io"
 	"log/slog"
+	"net/http"
 	"sync"
 	"time"
 )
@@ -56,7 +57,8 @@ type ReturnedTab struct {
 	DropY    int             `json:"dropY"`
 }
 
-// HubOptions wires a Hub.
+// HubOptions are the hub's dependencies. Everything that knows about Wails, the AppAPI or the
+// process model is passed in here, so the hub itself is testable over in-memory pipes.
 type HubOptions struct {
 	Launcher   Launcher
 	Dispatcher *Dispatcher
@@ -68,6 +70,8 @@ type HubOptions struct {
 	ReadyTimeout time.Duration
 	// AnswerWithin bounds how long ReturnAll waits for each window's final snapshot.
 	AnswerWithin time.Duration
+	// Assets serves what the main window's asset server serves beyond the embedded bundle.
+	Assets http.Handler
 }
 
 // Hub owns every detached window of the main process (ADR-024).
@@ -80,7 +84,8 @@ type Hub struct {
 	awaitingAck map[string][]queued
 }
 
-// NewHub returns a hub with no windows.
+// NewHub fills in the timeouts a caller left at zero: a hub with no ready timeout would keep a
+// tab in limbo forever behind a window that never came up.
 func NewHub(o HubOptions) *Hub {
 	if o.ReadyTimeout <= 0 {
 		o.ReadyTimeout = 15 * time.Second

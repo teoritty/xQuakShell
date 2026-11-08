@@ -157,5 +157,7 @@ func composeApp() *App {
 	wireSync(api, vaultRepo, portableLayout.DataRoot(), vaultDir)
 	wirePluginDataSync(api, pluginRuntime, portableData, vaultRepo, vaultDir)
 
-	return &App{api: api, plugins: pluginRuntime}
+	app := &App{api: api, plugins: pluginRuntime}
+	wireDetachedWindows(app)
+	return app
 }

@@ -1,0 +1,98 @@
+package wails
+
+import (
+	"errors"
+	"testing"
+
+	"xquakshell/internal/presentation/detachwin"
+)
+
+type fakeDetach struct {
+	prepared  []string
+	detached  []detachwin.DetachRequest
+	acked     []string
+	returnAll int
+	stopped   int
+}
+
+func (f *fakeDetach) Prepare(tabID string) error {
+	f.prepared = append(f.prepared, tabID)
+	return nil
+}
+func (f *fakeDetach) Detach(req detachwin.DetachRequest) error {
+	f.detached = append(f.detached, req)
+	return nil
+}
+func (f *fakeDetach) AckReturned(tabID string) { f.acked = append(f.acked, tabID) }
+func (f *fakeDetach) ReturnAll()               { f.returnAll++ }
+func (f *fakeDetach) Stop()                    { f.stopped++ }
+
+func detachAPI(unlocked bool) (*AppAPI, *fakeDetach) {
+	d := &fakeDetach{}
+	a := &AppAPI{vaultRepo: &stubVaultRepo{unlocked: unlocked}}
+	a.SetDetachCommands(d)
+	return a, d
+}
+
+func TestDetachTabForwardsToTheHub(t *testing.T) {
+	a, d := detachAPI(true)
+	if err := a.PrepareDetachTab("s1"); err != nil {
+		t.Fatal(err)
+	}
+	req := DetachRequestDTO{TabID: "s1", Kind: "session", Title: "web", Snapshot: []byte(`{"terminal":"x"}`), X: 5, Y: 6, Width: 800, Height: 600}
+	if err := a.DetachTab(req); err != nil {
+		t.Fatal(err)
+	}
+	a.AckDetachedTabReturned("s1")
+	if len(d.prepared) != 1 || len(d.detached) != 1 || len(d.acked) != 1 {
+		t.Fatalf("hub saw prepare=%v detach=%v ack=%v", d.prepared, d.detached, d.acked)
+	}
+	got := d.detached[0]
+	if got.TabID != "s1" || got.Kind != "session" || got.Title != "web" || string(got.Snapshot) != `{"terminal":"x"}` ||
+		got.X != 5 || got.Y != 6 || got.Width != 800 || got.Height != 600 {
+		t.Errorf("hub got %+v; every field of the request must reach it", got)
+	}
+}
+
+func TestDetachTabRefusesBadInput(t *testing.T) {
+	a, d := detachAPI(true)
+	if err := a.PrepareDetachTab(""); !errors.Is(err, errDetachBadTab) {
+		t.Errorf("Prepare(\"\") = %v, want errDetachBadTab", err)
+	}
+	if err := a.DetachTab(DetachRequestDTO{TabID: "s1", Kind: "printer"}); !errors.Is(err, errDetachBadTab) {
+		t.Errorf("Detach of an unknown kind = %v, want errDetachBadTab", err)
+	}
+	if len(d.prepared)+len(d.detached) != 0 {
+		t.Error("an invalid request reached the hub")
+	}
+}
+
+func TestDetachTabRefusesWhileLocked(t *testing.T) {
+	a, d := detachAPI(false)
+	if err := a.PrepareDetachTab("s1"); !errors.Is(err, errDetachLocked) {
+		t.Errorf("Prepare with a locked vault = %v, want errDetachLocked", err)
+	}
+	if err := a.DetachTab(DetachRequestDTO{TabID: "s1", Kind: "session"}); !errors.Is(err, errDetachLocked) {
+		t.Errorf("Detach with a locked vault = %v, want errDetachLocked", err)
+	}
+	if len(d.prepared)+len(d.detached) != 0 {
+		t.Error("a locked vault let a tab out of the main window")
+	}
+}
+
+func TestDetachTabWithoutHubFailsCleanly(t *testing.T) {
+	a := &AppAPI{vaultRepo: &stubVaultRepo{unlocked: true}}
+	if err := a.PrepareDetachTab("s1"); !errors.Is(err, errDetachUnavailable) {
+		t.Errorf("Prepare without a hub = %v, want errDetachUnavailable", err)
+	}
+	a.AckDetachedTabReturned("s1") // must not panic
+	a.returnDetachedTabs()
+}
+
+func TestLockReturnsDetachedTabsFirst(t *testing.T) {
+	a, d := detachAPI(true)
+	a.returnDetachedTabs()
+	if d.returnAll != 1 {
+		t.Errorf("ReturnAll called %d times, want 1; the lock must bring every tab home before it closes sessions", d.returnAll)
+	}
+}

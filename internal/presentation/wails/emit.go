@@ -19,17 +19,17 @@ var wailsEmit = wailsrt.EventsEmit
 // the sink is read atomically on every emit.
 func (a *AppAPI) SetEventSink(s EventSink) {
 	if s == nil {
-		a.eventSink.Store(nil)
+		a.windows.sink.Store(nil)
 		return
 	}
-	a.eventSink.Store(&s)
+	a.windows.sink.Store(&s)
 }
 
 // emit is the only way the presentation layer talks to the frontend. An event sent around it
 // reaches the main window and silently never reaches a detached one, which is why
 // test/unit/architecture forbids calling the Wails emitter anywhere else in this package.
 func (a *AppAPI) emit(name string, data any) {
-	if s := a.eventSink.Load(); s != nil && (*s)(name, data) {
+	if s := a.windows.sink.Load(); s != nil && (*s)(name, data) {
 		return
 	}
 	a.EmitToMainWindow(name, data)

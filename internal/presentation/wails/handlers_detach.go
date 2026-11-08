@@ -1,0 +1,100 @@
+package wails
+
+import (
+	"errors"
+	"fmt"
+	"sync/atomic"
+
+	"xquakshell/internal/presentation/detachwin"
+)
+
+// DetachCommands is the detached-window hub as the API sees it (ADR-024).
+type DetachCommands interface {
+	Prepare(tabID string) error
+	Detach(req detachwin.DetachRequest) error
+	AckReturned(tabID string)
+	ReturnAll()
+	Stop()
+}
+
+var (
+	errDetachUnavailable = errors.New("separate windows are not available")
+	errDetachLocked      = errors.New("unlock the vault to open a tab in a separate window")
+	errDetachBadTab      = errors.New("this tab cannot be opened in a separate window")
+)
+
+// detachedWindows is the AppAPI's link to the detached-window hub: the sink every event is offered
+// to first, and the commands the bound methods forward to. Both stay unset in a build or test
+// without a hub, and then everything behaves as a single-window application.
+type detachedWindows struct {
+	sink atomic.Pointer[EventSink]
+	cmds DetachCommands
+}
+
+func (a *AppAPI) stopDetachedWindows() {
+	if a.windows.cmds != nil {
+		a.windows.cmds.Stop()
+	}
+}
+
+// detachKinds are the tab kinds a detached window can render.
+var detachKinds = map[string]bool{"session": true, "surface": true, "local": true}
+
+// SetDetachCommands installs the hub. Without one every detach call fails with a message.
+func (a *AppAPI) SetDetachCommands(d DetachCommands) { a.windows.cmds = d }
+
+// PrepareDetachTab starts holding a tab's output back, before the frontend snapshots the tab.
+func (a *AppAPI) PrepareDetachTab(tabID string) error {
+	if err := a.detachAllowed(tabID); err != nil {
+		return err
+	}
+	if err := a.windows.cmds.Prepare(tabID); err != nil {
+		return fmt.Errorf("prepare detach: %w", err)
+	}
+	return nil
+}
+
+// DetachTab opens the separate window for a prepared tab.
+func (a *AppAPI) DetachTab(req DetachRequestDTO) error {
+	if err := a.detachAllowed(req.TabID); err != nil {
+		return err
+	}
+	if !detachKinds[req.Kind] {
+		return errDetachBadTab
+	}
+	if err := a.windows.cmds.Detach(detachRequestFromDTO(req)); err != nil {
+		return fmt.Errorf("open separate window: %w", err)
+	}
+	return nil
+}
+
+// AckDetachedTabReturned confirms the main window restored a returned tab; the output held back
+// while it travelled follows.
+func (a *AppAPI) AckDetachedTabReturned(tabID string) {
+	if a.windows.cmds != nil {
+		a.windows.cmds.AckReturned(tabID)
+	}
+}
+
+// detachAllowed refuses a detach the frontend should not have offered. A locked vault has closed
+// every session, and a window opened then would show a tab with nothing behind it.
+func (a *AppAPI) detachAllowed(tabID string) error {
+	if a.windows.cmds == nil {
+		return errDetachUnavailable
+	}
+	if tabID == "" {
+		return errDetachBadTab
+	}
+	if !a.IsVaultUnlocked() {
+		return errDetachLocked
+	}
+	return nil
+}
+
+// returnDetachedTabs is the first step of the lock: every tab comes home with its latest state
+// before the sessions behind it close, so the reconnect machinery finds them where it always has.
+func (a *AppAPI) returnDetachedTabs() {
+	if a.windows.cmds != nil {
+		a.windows.cmds.ReturnAll()
+	}
+}

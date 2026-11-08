@@ -3,7 +3,6 @@ package wails
 import (
 	"context"
 	"log/slog"
-	"sync/atomic"
 
 	"xquakshell/internal/domain"
 	domainplugin "xquakshell/internal/domain/plugin"
@@ -72,7 +71,7 @@ type AppAPI struct {
 	bindings                    BindingCommands
 	pluginOffers                PluginOfferCommands
 	pluginData                  PluginDataCommands
-	eventSink                   atomic.Pointer[EventSink] // detached windows (ADR-024); see emit.go
+	windows                     detachedWindows // ADR-024; see emit.go and handlers_detach.go
 }
 
 // NewAppAPI creates a new AppAPI with the given dependencies.
@@ -292,6 +291,7 @@ func (a *AppAPI) SetContext(ctx context.Context) {
 // cannot hold the window open forever either.
 func (a *AppAPI) Shutdown() {
 	a.StopDebugLogWindow()
+	a.stopDetachedWindows()
 	if a.pingMgr != nil {
 		a.pingMgr.Stop()
 	}
@@ -354,6 +354,9 @@ func (a *AppAPI) onLockoutTriggered() {
 // the live SSH connections while the vault data they were built from still exists; locking first
 // would leave both alive with nothing to reconcile them against.
 func (a *AppAPI) lockNow() {
+	// Detached windows hand their tabs back before anything closes, while each window can still
+	// say what its terminal shows (ADR-024).
+	a.returnDetachedTabs()
 	// Sync stops before anything else: its keys live in the vault about to close, and a round
 	// still running would be the last thing holding them.
 	a.stopSync()

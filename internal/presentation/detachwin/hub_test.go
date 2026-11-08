@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"net"
+	"net/http"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -376,6 +377,33 @@ func TestHubReturnAllWaitsForAnswersThenUsesWhatItHas(t *testing.T) {
 	}
 	if len(h.hub.Detached()) != 0 {
 		t.Errorf("still detached after ReturnAll: %v", h.hub.Detached())
+	}
+}
+
+func TestHubServesAssetsToWindows(t *testing.T) {
+	h := newHarness(t)
+	h.hub.opts.Assets = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/plugin-assets/x/icon.svg" || r.URL.RawQuery != "v=2" {
+			http.NotFound(w, r)
+			return
+		}
+		w.Header().Set("Content-Type", "image/svg+xml")
+		_, _ = w.Write([]byte("<svg/>"))
+	})
+	p := h.detach(t, "s1")
+	p.expectInit()
+	p.send(Frame{Kind: KindCall, ID: 9, Method: AssetMethod, Args: []json.RawMessage{json.RawMessage(`"/plugin-assets/x/icon.svg?v=2"`)}})
+	f := p.read()
+	var reply AssetReply
+	if err := json.Unmarshal(f.Result, &reply); err != nil || f.ID != 9 {
+		t.Fatalf("reply %+v (%v)", f, err)
+	}
+	if reply.Status != 200 || string(reply.Body) != "<svg/>" || reply.ContentType != "image/svg+xml" {
+		t.Errorf("asset reply = %+v; a detached window must load plugin assets the way the main window does", reply)
+	}
+	p.send(Frame{Kind: KindCall, ID: 10, Method: AssetMethod, Args: []json.RawMessage{json.RawMessage(`"/nope"`)}})
+	if f := p.read(); json.Unmarshal(f.Result, &reply) != nil || reply.Status != 404 {
+		t.Errorf("missing asset = %+v, want status 404 passed through", reply)
 	}
 }
 

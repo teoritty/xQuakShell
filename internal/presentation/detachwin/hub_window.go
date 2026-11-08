@@ -119,7 +119,13 @@ func (h *Hub) handle(w *window, f Frame) {
 }
 
 func (h *Hub) answer(w *window, call Frame) {
-	res, err := h.opts.Dispatcher.Call(call.Method, call.Args)
+	var res json.RawMessage
+	var err error
+	if call.Method == AssetMethod {
+		res, err = h.serveAsset(call.Args)
+	} else {
+		res, err = h.opts.Dispatcher.Call(call.Method, call.Args)
+	}
 	reply := Frame{Kind: KindResult, ID: call.ID, Result: res}
 	if err != nil {
 		reply.Result, reply.Error = nil, err.Error()
