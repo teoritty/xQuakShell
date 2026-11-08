@@ -143,6 +143,7 @@
 
 <div
   class="tile-group"
+  data-tile-id={tile.id}
   bind:this={root}
   on:dragover={onDragOver}
   on:dragleave={onDragLeave}

@@ -7,6 +7,7 @@ import { writable, get } from 'svelte/store';
 import { sessions, activeTabId } from './appState';
 import { surfaces } from './surfaceState';
 import { localTerminals } from './localTerminalState';
+import { detachedTabIds } from './detachedTabs';
 import type { TileLayout, Edge } from '../lib/tiles/types';
 import { emptyLayout } from '../lib/tiles/types';
 import { reconcile } from '../lib/tiles/reconcile';
@@ -26,11 +27,14 @@ export const activeTileDrag = writable<{ tabId: string; sourceTileId: string } |
 // batch of brand-new tabs lands inside one tile, and a surface is always the
 // newer of the two anyway — it can only exist under a session that is already open.
 function sync(): void {
+  // A tab in a detached window (ADR-024) keeps its record, so the tree still shows it open, but
+  // it must not be placed back into this window's grid behind the user's back.
+  const detached = get(detachedTabIds);
   const ids = [
     ...get(sessions).map((s) => s.sessionId),
     ...get(surfaces).map((s) => s.surfaceId),
     ...get(localTerminals).map((t) => t.id),
-  ];
+  ].filter((id) => !detached.has(id));
   const active = get(activeTabId);
   tileLayout.update((l) => reconcile(l, ids, active));
 }
@@ -43,6 +47,7 @@ sessions.subscribe(sync);
 surfaces.subscribe(sync);
 localTerminals.subscribe(sync);
 activeTabId.subscribe(sync);
+detachedTabIds.subscribe(sync);
 
 export function splitOutTile(tabId: string, targetTileId: string, edge: Edge): void {
   tileLayout.update((l) => splitOut(l, tabId, targetTileId, edge));

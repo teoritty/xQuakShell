@@ -1,0 +1,119 @@
+// Moving a tab out of the main window and back (ADR-024), from the main window's side.
+//
+// Order is the whole point of this file. Going out: the hub starts holding the tab's output back,
+// THEN the snapshot is taken, THEN the window opens - so no byte lands between the screen the new
+// window shows and the first live one it receives. Coming back: the snapshot is staged, the tab
+// is placed and focused, and only then is the hub told to release what it held.
+import { get } from 'svelte/store';
+import { activeTabId, sessions } from '../stores/appState';
+import { surfaces, resolveTab, tabTitle, type Tab } from '../stores/surfaceState';
+import { localTerminals } from '../stores/localTerminalState';
+import { detachedTabIds, isDetached, markDetached, markReturned } from '../stores/detachedTabs';
+import { moveTabToTile } from '../stores/tileLayout';
+import { captureParts, stageSnapshot, type TabSnapshot } from '../terminal/tabSnapshot';
+import { serializeTerminal } from '../lib/terminalSnapshot';
+import { disposeTerminal } from '../lib/terminalPool';
+import { getRuntime } from '../backend/context';
+import { prepareDetachTab, detachTabRpc, ackDetachedTabReturned } from '../api/detach';
+
+/** Emitted by the main process when a tab comes back; mirrors detachwin.EventTabReturned. */
+export const EVENT_TAB_RETURNED = 'DetachedTabReturned';
+
+export interface ReturnedTab {
+  tabId: string;
+  snapshot: TabSnapshot | null;
+  dropX: number;
+  dropY: number;
+}
+
+const inFlight = new Set<string>();
+
+const nextFrame = () => new Promise<void>((resolve) => setTimeout(resolve, 0));
+
+function tabRecord(tab: NonNullable<Tab>): unknown {
+  if (tab.kind === 'session') return tab.session;
+  if (tab.kind === 'local') return tab.local;
+  return tab.surface;
+}
+
+/** Everything the other window needs to draw this tab as it is now. */
+export async function captureTabSnapshot(tabId: string, tab: NonNullable<Tab>): Promise<TabSnapshot> {
+  const parts = await captureParts(tabId);
+  return { kind: tab.kind, tab: tabRecord(tab), terminal: await serializeTerminal(tabId), logLines: parts.logLines };
+}
+
+/**
+ * Where the new window opens: under the pointer for a drag (the title bar just below it), or
+ * wherever the OS puts new windows for a button or a menu.
+ */
+function placement(at?: { x: number; y: number }) {
+  if (!at) return { x: 0, y: 0, width: 0, height: 0 };
+  return { x: Math.max(0, Math.round(at.x) - 120), y: Math.max(0, Math.round(at.y) - 16), width: 0, height: 0 };
+}
+
+export async function detachTab(tabId: string, at?: { x: number; y: number }): Promise<void> {
+  if (inFlight.has(tabId) || isDetached(tabId)) return;
+  const tab = resolveTab(tabId);
+  if (!tab) return;
+  inFlight.add(tabId);
+  try {
+    await prepareDetachTab(tabId);
+    const snapshot = await captureTabSnapshot(tabId, tab);
+    await detachTabRpc({ tabId, kind: tab.kind, title: tabTitle(tab), snapshot, ...placement(at) });
+    markDetached(tabId);
+    await nextFrame();
+    // The xterm instance is let go once the grid has dropped the tab: the window that now shows
+    // it has its own, and a return rebuilds this one from that window's snapshot.
+    disposeTerminal(tabId);
+  } catch {
+    // callBackend already showed the error; the tab simply stays where it was.
+  } finally {
+    inFlight.delete(tabId);
+  }
+}
+
+/** The tile under a screen point, or '' when the point is not over one of this window's tiles. */
+function tileAtScreenPoint(x: number, y: number): string {
+  if ((x === 0 && y === 0) || typeof document === 'undefined') return '';
+  const frameX = (window.outerWidth - window.innerWidth) / 2;
+  const frameTop = window.outerHeight - window.innerHeight - frameX;
+  const el = document.elementFromPoint(x - window.screenX - frameX, y - window.screenY - frameTop);
+  return (el?.closest('[data-tile-id]') as HTMLElement | null)?.dataset.tileId ?? '';
+}
+
+export async function handleTabReturned(e: ReturnedTab): Promise<void> {
+  if (!e?.tabId) return;
+  if (e.snapshot && resolveTab(e.tabId)) stageSnapshot(e.tabId, e.snapshot);
+  markReturned(e.tabId);
+  const tile = tileAtScreenPoint(e.dropX, e.dropY);
+  if (tile) moveTabToTile(e.tabId, tile);
+  activeTabId.set(e.tabId);
+  await nextFrame();
+  await ackDetachedTabReturned(e.tabId);
+}
+
+/** Forgets a detached tab whose session, surface or shell ended while it was in another window. */
+export function watchDetachedTabs(): () => void {
+  const prune = () => {
+    const present = new Set([
+      ...get(sessions).map((s) => s.sessionId),
+      ...get(surfaces).map((s) => s.surfaceId),
+      ...get(localTerminals).map((t) => t.id),
+    ]);
+    for (const id of get(detachedTabIds)) {
+      if (!present.has(id)) markReturned(id);
+    }
+  };
+  const offs = [sessions.subscribe(prune), surfaces.subscribe(prune), localTerminals.subscribe(prune)];
+  return () => offs.forEach((off) => off());
+}
+
+/** Wires the main window's side of detached windows; called once by App. */
+export function startDetachedTabs(): () => void {
+  const stopWatching = watchDetachedTabs();
+  const off = getRuntime()?.EventsOn(EVENT_TAB_RETURNED, (e: ReturnedTab) => void handleTabReturned(e));
+  return () => {
+    stopWatching();
+    if (typeof off === 'function') off();
+  };
+}

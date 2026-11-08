@@ -72,7 +72,7 @@
     "test:api-terminal": "tsx src/api/terminal.test.ts",
     "test:actions-sessions": "tsx src/actions/sessionActions.test.ts",
     "test:reconnect": "tsx src/lib/reconnect/reconnectPolicy.test.ts && tsx src/lib/terminalPool.test.ts && tsx src/actions/reconnectActions.test.ts",
-    "test:actions-tabs": "tsx src/actions/tabActions.test.ts",
+    "test:actions-tabs": "tsx src/actions/tabActions.test.ts && tsx src/actions/detachActions.test.ts",
     "test:local-terminal-state": "tsx src/stores/localTerminalState.test.ts",
     "test:tab-view-visibility": "tsx src/lib/tiles/tabViewVisibility.test.ts",
     "test:actions-vault": "tsx src/actions/vaultActions.test.ts",
