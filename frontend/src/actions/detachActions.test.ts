@@ -1,6 +1,7 @@
 // Moving a tab between the main window and a detached one (ADR-024), from the main window's side.
 import { get } from 'svelte/store';
 import { setGateway, setRuntime } from '../backend/context';
+import { sftpReadyPaths } from '../events/subscribe';
 import { returnDropHover } from '../stores/detachedTabs';
 import { createFakeGateway, type FakeGateway } from '../backend/fakeGateway';
 import { activeTabId, sessions, lastError } from '../stores/appState';
@@ -38,6 +39,7 @@ function reset(): FakeGateway {
   detachedTabIds.set(new Set());
   activeTabId.set('');
   lastError.set(null);
+  sftpReadyPaths.set(new Map());
   const fake = createFakeGateway();
   fake.program('PrepareDetachTab', undefined);
   fake.program('DetachTab', undefined);
@@ -102,6 +104,29 @@ async function testReturnBringsTheTabBack() {
   assert(takeStagedPart('s1', 'terminal') === 'SCREEN', 'its screen is staged for the terminal that mounts');
   assert(fake.calls.some((c) => c.method === 'AckDetachedTabReturned' && c.args[0] === 's1'),
     'the hub is told the tab arrived, so the output held meanwhile follows');
+}
+
+async function testDetachCarriesSftpReadiness() {
+  const fake = reset();
+  sessions.set([session('s1')]);
+  sftpReadyPaths.set(new Map([['s1', '/srv/app']]));
+  await detachTab('s1');
+  const req = fake.calls.find((c) => c.method === 'DetachTab')!.args[0] as any;
+  assert(req.snapshot?.sftpReadyPath === '/srv/app',
+    'SFTPReady is a one-shot event, so a window opened later can never recover the file pane from it; ' +
+    'the snapshot must carry the latched ready path or the pane waits on "Connecting sftp" forever');
+}
+
+async function testReturnRelatchesSftpReadiness() {
+  const fake = reset();
+  sessions.set([session('s1')]);
+  sftpReadyPaths.set(new Map([['s1', '/srv/app']]));
+  await detachTab('s1');
+  const req = fake.calls.find((c) => c.method === 'DetachTab')!.args[0] as any;
+  sftpReadyPaths.set(new Map());
+  await handleTabReturned({ tabId: 's1', snapshot: { kind: 'session', tab: session('s1'), sftpReadyPath: req.snapshot.sftpReadyPath }, dropX: 0, dropY: 0 });
+  assert(get(sftpReadyPaths).get('s1') === '/srv/app',
+    'the snapshot is self-contained: the receiving window restores SFTP readiness from it, not from its own memory of an event that fired elsewhere or earlier');
 }
 
 async function testClosedSessionDropsTheDetachedRecord() {
@@ -233,6 +258,8 @@ async function run() {
   await testDetachTwiceOpensOneWindow();
   await testFailedDetachKeepsTheTab();
   await testReturnBringsTheTabBack();
+  await testDetachCarriesSftpReadiness();
+  await testReturnRelatchesSftpReadiness();
   await testClosedSessionDropsTheDetachedRecord();
   await testCyclingSkipsDetachedTabs();
   console.log('detachActions.test passed');

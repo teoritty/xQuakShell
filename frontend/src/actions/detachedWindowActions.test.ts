@@ -5,6 +5,7 @@ import { setGateway } from '../backend/context';
 import { createFakeGateway } from '../backend/fakeGateway';
 import { setDetachedControls, type DetachedWindowControls } from '../backend/detachedContext';
 import { sessions, activeTabId, lastError, vaultUnlocked } from '../stores/appState';
+import { sftpReadyPaths } from '../events/subscribe';
 import { surfaces } from '../stores/surfaceState';
 import { localTerminals } from '../stores/localTerminalState';
 import { takeStagedPart } from '../terminal/tabSnapshot';
@@ -47,6 +48,7 @@ function reset() {
   activeTabId.set('');
   lastError.set(null);
   vaultUnlocked.set(false);
+  sftpReadyPaths.set(new Map());
   const fake = createFakeGateway();
   fake.program('CloseSession', undefined);
   setGateway(fake);
@@ -71,6 +73,21 @@ async function testBootShowsTheTabItWasHanded() {
   assert(takeStagedPart('s1', 'terminal') === 'SCREEN', 'the screen it had is staged for its terminal');
   assert(get(vaultUnlocked) === true,
     'a window is only ever opened from an unlocked vault; starting "locked" would cover the tab for good');
+}
+
+async function testBootRelatchesSftpReadiness() {
+  reset();
+  const { controls } = fakeControls({
+    tabId: 's1',
+    kind: 'session',
+    title: 'web',
+    snapshot: { kind: 'session', tab: session('s1'), terminal: 'SCREEN', sftpReadyPath: '/home/user' },
+  });
+  setDetachedControls(controls);
+  await bootDetachedWindow();
+  assert(get(sftpReadyPaths).get('s1') === '/home/user',
+    'SFTPReady is a one-shot broadcast that fired before this window existed; without the path the snapshot ' +
+    'carries, the FilePaneHeader of this window never leaves "Connecting sftp"');
 }
 
 async function testBootWithoutATabReturnsNull() {
@@ -154,6 +171,7 @@ async function testActivityInTheWindowKeepsTheVaultUnlocked() {
 async function run() {
   await testActivityInTheWindowKeepsTheVaultUnlocked();
   await testBootShowsTheTabItWasHanded();
+  await testBootRelatchesSftpReadiness();
   await testBootWithoutATabReturnsNull();
   await testSnapshotRequestIsAnswered();
   await testReturnAsksTheMainProcess();

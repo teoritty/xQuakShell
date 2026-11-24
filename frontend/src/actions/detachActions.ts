@@ -14,6 +14,7 @@ import { captureParts, stageSnapshot, type TabSnapshot } from '../terminal/tabSn
 import { serializeTerminal } from '../lib/terminalSnapshot';
 import { disposeTerminal } from '../lib/terminalPool';
 import { getRuntime } from '../backend/context';
+import { latchSftpReady, sftpReadyPaths } from '../events/subscribe';
 import { prepareDetachTab, detachTabRpc, ackDetachedTabReturned, detachDropPoint, cancelDetachTab } from '../api/detach';
 import { openSession } from './sessionActions';
 
@@ -42,7 +43,15 @@ function tabRecord(tab: NonNullable<Tab>): unknown {
 /** Everything the other window needs to draw this tab as it is now. */
 export async function captureTabSnapshot(tabId: string, tab: NonNullable<Tab>): Promise<TabSnapshot> {
   const parts = await captureParts(tabId);
-  return { kind: tab.kind, tab: tabRecord(tab), terminal: await serializeTerminal(tabId), logLines: parts.logLines };
+  return {
+    kind: tab.kind,
+    tab: tabRecord(tab),
+    terminal: await serializeTerminal(tabId),
+    logLines: parts.logLines,
+    // SFTP readiness is one window's latch of a one-shot event; the other window can only get it
+    // from here, and without it the moved tab's file pane never leaves "Connecting sftp".
+    sftpReadyPath: tab.kind === 'session' ? get(sftpReadyPaths).get(tabId) : undefined,
+  };
 }
 
 /**
@@ -146,7 +155,10 @@ export async function handleTabReturned(e: ReturnedTab): Promise<void> {
     await ackDetachedTabReturned(e.tabId);
     return;
   }
-  if (e.snapshot) stageSnapshot(e.tabId, e.snapshot);
+  if (e.snapshot) {
+    stageSnapshot(e.tabId, e.snapshot);
+    if (e.snapshot.sftpReadyPath) latchSftpReady(e.tabId, e.snapshot.sftpReadyPath);
+  }
   const tile = tileAtScreenPoint(e.dropX, e.dropY);
   if (tile) moveTabToTile(e.tabId, tile);
   activeTabId.set(e.tabId);

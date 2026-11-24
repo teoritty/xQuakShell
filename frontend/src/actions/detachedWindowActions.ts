@@ -5,6 +5,7 @@ import { activeTabId, sessions, vaultUnlocked } from '../stores/appState';
 import { surfaces, resolveTab, upsertSurface, type Surface } from '../stores/surfaceState';
 import { localTerminals, upsertLocalTerminal, type LocalTerminal } from '../stores/localTerminalState';
 import { stageSnapshot, type TabKind } from '../terminal/tabSnapshot';
+import { latchSftpReady } from '../events/subscribe';
 import { getDetachedControls } from '../backend/detachedContext';
 import { captureTabSnapshot } from './detachActions';
 import { closeTab } from './tabActions';
@@ -37,6 +38,7 @@ export async function bootDetachedWindow(): Promise<DetachedTab | null> {
   if (init.snapshot) {
     seedRecord(init.kind, init.snapshot.tab);
     stageSnapshot(init.tabId, init.snapshot);
+    if (init.snapshot.sftpReadyPath) latchSftpReady(init.tabId, init.snapshot.sftpReadyPath);
   }
   activeTabId.set(init.tabId);
   // This process never unlocks the vault itself; the main process only lets a tab out while it is

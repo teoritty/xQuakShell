@@ -19,6 +19,13 @@ export interface TabSnapshot {
   terminal?: string;
   /** A log surface's buffered lines, oldest first. */
   logLines?: SnapshotLogLine[];
+  /**
+   * For a session tab, the SFTP ready path its window latched (events/subscribe). SFTPReady is a
+   * one-shot broadcast that fires once, when the remote filesystem comes up - a window that opens
+   * later can never hear it again, so without this field the moved tab's file pane sits on
+   * "Connecting sftp" forever even though the session's SFTP is long up.
+   */
+  sftpReadyPath?: string;
 }
 
 type Part = 'terminal' | 'logLines';

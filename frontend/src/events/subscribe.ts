@@ -51,6 +51,19 @@ import { enqueueAgentConfirm, dropAgentConfirm, type AgentConfirmEvent } from '.
 export const sftpReadyPaths = writable<Map<string, string>>(new Map());
 
 /**
+ * Latches that a session's remote filesystem is up, with the path its FileTree should open at.
+ * Besides the event listener below, the detach flow calls this: the latch lives in one window's
+ * memory, and a tab arriving from another window can only recover readiness from its snapshot.
+ */
+export function latchSftpReady(sessionId: string, initialPath = '/'): void {
+  sftpReadyPaths.update((m) => {
+    const next = new Map(m);
+    next.set(sessionId, initialPath);
+    return next;
+  });
+}
+
+/**
  * The questions that stop a connection until the user answers: the SSH host key, the remote
  * identity a plugin protocol presents, the passphrase of an encrypted key, and a signature the
  * forwarded agent was asked for (ADR-022).
@@ -149,11 +162,7 @@ export function subscribeToEvents(): void {
 
   rt.EventsOn('SFTPReady', (data: { sessionId: string; initialPath?: string }) => {
     if (!data?.sessionId) return;
-    sftpReadyPaths.update(m => {
-      const next = new Map(m);
-      next.set(data.sessionId, data.initialPath || '/');
-      return next;
-    });
+    latchSftpReady(data.sessionId, data.initialPath || '/');
   });
 
   rt.EventsOn('SessionStateChanged', (data: Session) => {
