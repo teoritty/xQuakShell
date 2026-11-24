@@ -3,6 +3,7 @@ import {
   registerSnapshotSource,
   stageSnapshot,
   takeStagedPart,
+  takeStagedPath,
   type TabSnapshot,
 } from './tabSnapshot';
 
@@ -35,6 +36,17 @@ async function main(): Promise<void> {
     });
     const parts = await captureParts('surf-2');
     assert(parts.logLines === undefined, 'a failing source is skipped; it must not stop the tab from moving');
+  }
+  {
+    registerSnapshotSource('pane-1', 'remotePane', async () => ({ path: '/srv/app' }));
+    registerSnapshotSource('pane-1', 'localPane', async () => ({ path: 'C:\\tmp' }));
+    const parts = await captureParts('pane-1');
+    assert(parts.remotePane?.path === '/srv/app', 'the remote pane publishes where it stands, so a moved tab reopens there');
+    assert(parts.localPane?.path === 'C:\\tmp', 'and so does the local pane');
+    stageSnapshot('pane-1', { kind: 'session', tab: {}, remotePane: parts.remotePane, localPane: parts.localPane });
+    assert(takeStagedPath('pane-1', 'remotePane', '/home') === '/srv/app', 'a pane mounting in the receiving window takes the path the tab carried');
+    assert(takeStagedPath('pane-1', 'remotePane', '/home') === '/home', 'the pane path is one-shot: a later remount must not replay it over live navigation');
+    assert(takeStagedPath('pane-never', 'localPane', 'C:\\Users\\x') === 'C:\\Users\\x', 'nothing staged means the pane keeps its own fallback');
   }
   console.log('tabSnapshot: all tests passed');
 }

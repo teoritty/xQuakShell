@@ -48,6 +48,8 @@ export async function captureTabSnapshot(tabId: string, tab: NonNullable<Tab>): 
     tab: tabRecord(tab),
     terminal: await serializeTerminal(tabId),
     logLines: parts.logLines,
+    remotePane: parts.remotePane,
+    localPane: parts.localPane,
     // SFTP readiness is one window's latch of a one-shot event; the other window can only get it
     // from here, and without it the moved tab's file pane never leaves "Connecting sftp".
     sftpReadyPath: tab.kind === 'session' ? get(sftpReadyPaths).get(tabId) : undefined,

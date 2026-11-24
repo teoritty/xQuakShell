@@ -9,7 +9,7 @@ import { surfaces } from '../stores/surfaceState';
 import { localTerminals } from '../stores/localTerminalState';
 import { tileLayout } from '../stores/tileLayout';
 import { detachedTabIds } from '../stores/detachedTabs';
-import { takeStagedPart } from '../terminal/tabSnapshot';
+import { registerSnapshotSource, takeStagedPart } from '../terminal/tabSnapshot';
 import { focusNextTab } from './tabActions';
 import {
   detachIfDraggedOut,
@@ -127,6 +127,26 @@ async function testReturnRelatchesSftpReadiness() {
   await handleTabReturned({ tabId: 's1', snapshot: { kind: 'session', tab: session('s1'), sftpReadyPath: req.snapshot.sftpReadyPath }, dropX: 0, dropY: 0 });
   assert(get(sftpReadyPaths).get('s1') === '/srv/app',
     'the snapshot is self-contained: the receiving window restores SFTP readiness from it, not from its own memory of an event that fired elsewhere or earlier');
+}
+
+async function testDetachCarriesPanePaths() {
+  const fake = reset();
+  sessions.set([session('s1')]);
+  const off = registerSnapshotSource('s1', 'remotePane', async () => ({ path: '/srv/app' }));
+  await detachTab('s1');
+  off();
+  const req = fake.calls.find((c) => c.method === 'DetachTab')!.args[0] as any;
+  assert(req.snapshot?.remotePane?.path === '/srv/app',
+    'the file pane reopens in the new window where the user navigated, not back on the connection home');
+}
+
+async function testReturnStagesPanePaths() {
+  const fake = reset();
+  sessions.set([session('s1')]);
+  await detachTab('s1');
+  await handleTabReturned({ tabId: 's1', snapshot: { kind: 'session', tab: session('s1'), remotePane: { path: '/srv/app' } }, dropX: 0, dropY: 0 });
+  assert((takeStagedPart('s1', 'remotePane') as any)?.path === '/srv/app',
+    'a returning tab stages its pane path for the pane remounting in this window');
 }
 
 async function testClosedSessionDropsTheDetachedRecord() {
@@ -260,6 +280,8 @@ async function run() {
   await testReturnBringsTheTabBack();
   await testDetachCarriesSftpReadiness();
   await testReturnRelatchesSftpReadiness();
+  await testDetachCarriesPanePaths();
+  await testReturnStagesPanePaths();
   await testClosedSessionDropsTheDetachedRecord();
   await testCyclingSkipsDetachedTabs();
   console.log('detachActions.test passed');

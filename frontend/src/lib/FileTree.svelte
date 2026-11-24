@@ -7,6 +7,7 @@
   import { getTempDir, openFileWithSystem, startFileWatch } from '../api/localFs';
   import { getSettings } from '../actions/settingsActions';
   import { sftpReadyPaths } from '../events/subscribe';
+  import { takeStagedPath } from '../terminal/tabSnapshot';
   import { editingFiles, transferCompleted } from '../stores/appState';
   import { registerOsDropZone, resolveOsDropTarget, isFileDrag, isInternalFileDrag } from './osFileDrop';
   import { internalDragHighlight } from './dragHighlight';
@@ -43,7 +44,8 @@
   let ctxMenu = { show: false, x: 0, y: 0, path: '', isDir: false, isEmptyArea: false, size: 0 };
   let expanded: Set<string> = new Set();
   let loading: Set<string> = new Set();
-  let currentPath = '/';
+  // Exported, not local: SessionView binds it to publish the pane's location in the tab snapshot.
+  export let currentPath = '/';
   let selectedPaths: Set<string> = new Set();
   let lastSelectedPath: string | null = null;
   let showPermissions = false;
@@ -72,10 +74,11 @@
   // one-shot SFTPReady event firing before this component mounted (fast warm
   // connections) or to a remount when the tab is dragged between tiles: the
   // store already holds the ready state and initial path for the session.
+  // A tab arriving from another window opens at the directory the user left,
+  // which its snapshot staged; the latch path is the fallback, not the rule.
   $: if (!ready && $sftpReadyPaths.has(sessionId)) {
     ready = true;
-    const initialPath = $sftpReadyPaths.get(sessionId);
-    if (initialPath) currentPath = initialPath;
+    currentPath = takeStagedPath(sessionId, 'remotePane', $sftpReadyPaths.get(sessionId) || '/');
     refresh();
   }
 

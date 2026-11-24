@@ -11,6 +11,14 @@ export interface SnapshotLogLine {
   stream: 'stdout' | 'stderr';
 }
 
+/** The file panes of a session tab, by part key. */
+export type PanePart = 'remotePane' | 'localPane';
+
+/** Where a file pane stood when the tab moved. */
+export interface PanePath {
+  path: string;
+}
+
 export interface TabSnapshot {
   kind: TabKind;
   /** The tab's store record (Session, Surface or LocalTerminal), so the other window can show it at once. */
@@ -19,6 +27,9 @@ export interface TabSnapshot {
   terminal?: string;
   /** A log surface's buffered lines, oldest first. */
   logLines?: SnapshotLogLine[];
+  /** The directory each file pane had open, so a moved tab reopens where the user left it. */
+  remotePane?: PanePath;
+  localPane?: PanePath;
   /**
    * For a session tab, the SFTP ready path its window latched (events/subscribe). SFTPReady is a
    * one-shot broadcast that fires once, when the remote filesystem comes up - a window that opens
@@ -28,7 +39,7 @@ export interface TabSnapshot {
   sftpReadyPath?: string;
 }
 
-type Part = 'terminal' | 'logLines';
+type Part = 'terminal' | 'logLines' | PanePart;
 type Source = () => Promise<unknown>;
 
 const sources = new Map<string, Map<Part, Source>>();
@@ -55,7 +66,7 @@ export function registerSnapshotSource(tabId: string, part: Part, read: Source):
 
 /** Collects every registered part. A source that fails is left out: losing a log's history is
  * better than a tab that refuses to move. */
-export async function captureParts(tabId: string): Promise<Partial<Record<Part, unknown>> & { logLines?: SnapshotLogLine[] }> {
+export async function captureParts(tabId: string): Promise<Pick<TabSnapshot, 'logLines' | 'remotePane' | 'localPane'>> {
   const out: Partial<Record<Part, unknown>> = {};
   for (const [part, read] of sources.get(tabId) ?? []) {
     try {
@@ -64,12 +75,17 @@ export async function captureParts(tabId: string): Promise<Partial<Record<Part, 
       // Deliberately silent; see the doc comment.
     }
   }
-  return out as Partial<Record<Part, unknown>> & { logLines?: SnapshotLogLine[] };
+  return out as Pick<TabSnapshot, 'logLines' | 'remotePane' | 'localPane'>;
 }
 
 /** Holds a snapshot that arrived from the other window until the tab's views mount and take it. */
 export function stageSnapshot(tabId: string, snapshot: TabSnapshot): void {
-  staged.set(tabId, { terminal: snapshot.terminal, logLines: snapshot.logLines });
+  staged.set(tabId, {
+    terminal: snapshot.terminal,
+    logLines: snapshot.logLines,
+    remotePane: snapshot.remotePane,
+    localPane: snapshot.localPane,
+  });
 }
 
 /**
@@ -83,4 +99,12 @@ export function takeStagedPart<T = unknown>(tabId: string, part: Part): T | unde
   delete parts[part];
   if (Object.values(parts).every((v) => v === undefined)) staged.delete(tabId);
   return value;
+}
+
+/**
+ * The staged path for one file pane, or `fallback` when the tab brought none. A pane that came
+ * back from a move reopens where the user had navigated, not at the connection's home path.
+ */
+export function takeStagedPath(tabId: string, part: PanePart, fallback = ''): string {
+  return takeStagedPart<PanePath>(tabId, part)?.path || fallback;
 }
