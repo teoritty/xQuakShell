@@ -12,6 +12,44 @@ The newest versioned heading is the release being prepared. Only the latest rele
 fixes, including security fixes, ship in a new release rather than as patches to an older one
 (see [SECURITY.md](SECURITY.md)).
 
+## [1.6.0]
+
+### Compatibility
+
+| Axis | Version |
+|---|---|
+| `pluginApi` | 1.0.0 (unchanged) |
+| Capabilities | all 1.0.0, unchanged |
+| Manifest schema | unchanged |
+| `bundleFormat` | 1.0.0 (unchanged) |
+| Vault schema | 5 (unchanged) |
+| Vault envelope | 1 (unchanged) |
+| Audit schema | 1 (unchanged) |
+| `syncProtocol` | 1.0.0 (unchanged) |
+| Sync crypto suite | 1 (unchanged) |
+| Sync record schemas | 1 for every record type (unchanged) |
+| Sync state schema (`data/sync/state.db`) | 1 (unchanged) |
+| Server store schema (`xqsyncd.db`) | 2 (unchanged) |
+
+### BREAKING
+
+Nothing.
+
+### Added
+
+**Detached windows.** Drag a tab — an SSH session with its file pane, a Telnet terminal, a VNC or
+RDP desktop, the local terminal, a plugin's log or console — out of the main window, and it opens
+on its own window on the other screen; the detach button on the tab and the connection tree's
+context menu do the same. Nothing reconnects: the terminal's scrollback, the folder the file pane
+was showing and its live SFTP connection come along with the tab. On Windows, dragging a detached
+window over the main window and releasing returns the tab to the grid; the button and the menu work
+everywhere. Closing a detached window asks first — return to the main window, disconnect, or
+cancel — so a misclick cannot cost a session. A tab is never lost: if a detached window dies, the
+tab comes back to the grid as it last looked, and locking the vault pulls every detached tab back
+to the main window before it proceeds. The session itself always stays in the main process — a
+detached window is a second process of the same application that never reads the vault — so closing
+one ends only the view. Any number of tabs can be out at once.
+
 ## [1.5.0] — 2026-11-04
 
 ### Compatibility
