@@ -6,6 +6,10 @@ export function AcceptTeamInvitation(arg1) {
   return window['go']['main']['App']['AcceptTeamInvitation'](arg1);
 }
 
+export function AckDetachedTabReturned(arg1) {
+  return window['go']['main']['App']['AckDetachedTabReturned'](arg1);
+}
+
 export function AcknowledgeRecoveryKey() {
   return window['go']['main']['App']['AcknowledgeRecoveryKey']();
 }
@@ -24,6 +28,10 @@ export function ApplyDiscoveryNodeDetails(arg1, arg2, arg3, arg4) {
 
 export function BindCredential(arg1) {
   return window['go']['main']['App']['BindCredential'](arg1);
+}
+
+export function CancelDetachTab(arg1) {
+  return window['go']['main']['App']['CancelDetachTab'](arg1);
 }
 
 export function CancelPassphrase(arg1) {
@@ -152,6 +160,14 @@ export function DeployKey(arg1, arg2) {
 
 export function DescribeDiscoveryNode(arg1, arg2, arg3) {
   return window['go']['main']['App']['DescribeDiscoveryNode'](arg1, arg2, arg3);
+}
+
+export function DetachDropPoint() {
+  return window['go']['main']['App']['DetachDropPoint']();
+}
+
+export function DetachTab(arg1) {
+  return window['go']['main']['App']['DetachTab'](arg1);
 }
 
 export function DisableAuditSecretLogging() {
@@ -500,6 +516,10 @@ export function PlanLocalCopy(arg1, arg2) {
 
 export function PlanUpload(arg1, arg2, arg3) {
   return window['go']['main']['App']['PlanUpload'](arg1, arg2, arg3);
+}
+
+export function PrepareDetachTab(arg1) {
+  return window['go']['main']['App']['PrepareDetachTab'](arg1);
 }
 
 export function PreparePluginViewPanel(arg1, arg2) {

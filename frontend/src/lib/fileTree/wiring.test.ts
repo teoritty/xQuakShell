@@ -94,6 +94,25 @@ for (const pane of PANES) {
   assert(!/currentPath = (path|parent|nextPath);/.test(src), `${pane} must not move to a directory before listing it`);
 }
 
+// --- a pane's path travels with the tab ---
+// SessionView registers the snapshot sources and binds to currentPath, so both panes must export
+// it; a pane that keeps its path private reopens on home every time the tab crosses a window
+// border. The remote pane also takes its staged path itself, because only it knows when the
+// session's readiness latch fires and what fallback that latch carries; the local pane has no
+// latch, so SessionView hands the staged path in through the binding.
+for (const pane of PANES) {
+  assert(/export let currentPath/.test(source.get(pane)!), `${pane} exports its path so the tab snapshot can capture it`);
+}
+assert(/takeStagedPath\(sessionId, 'remotePane'/.test(source.get('FileTree.svelte')!),
+  'FileTree opens at the path its moved tab carried, not only at the latch path');
+assert(/if \(!currentPath\)/.test(source.get('LocalFileTree.svelte')!),
+  'LocalFileTree keeps the path a moved tab carried in instead of always starting at home');
+const view = readFileSync(join(LIB, 'SessionView.svelte'), 'utf8');
+assert(/registerSnapshotSource\(session\.sessionId, 'remotePane'/.test(view), 'SessionView publishes the remote pane path with the tab');
+assert(/registerSnapshotSource\(session\.sessionId, 'localPane'/.test(view), 'SessionView publishes the local pane path with the tab');
+assert(/bind:currentPath=\{remotePanePath\}/.test(view), 'SessionView reads the remote path back through the binding');
+assert(/bind:currentPath=\{localPanePath\}/.test(view), 'and seeds the local pane back through it');
+
 // --- the panes stay symmetric ---
 // They are near-clones by design (remote over SFTP, local over the host FS).
 // Whatever one of them learns to import from here, the other one should too.

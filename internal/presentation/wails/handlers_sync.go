@@ -8,8 +8,6 @@ import (
 	"net/url"
 	"strings"
 
-	wailsrt "github.com/wailsapp/wails/v2/pkg/runtime"
-
 	"xquakshell/internal/domain/vaultsync"
 	"xquakshell/internal/usecase"
 )
@@ -75,7 +73,7 @@ func (a *AppAPI) EmitSyncStatus(st usecase.SyncStatus) {
 			dto = withAccount
 		}
 	}
-	wailsrt.EventsEmit(a.ctx, EventSyncStatus, dto)
+	a.emit(EventSyncStatus, dto)
 }
 
 // addSyncAccount fills the account side of a status when sync is enabled.

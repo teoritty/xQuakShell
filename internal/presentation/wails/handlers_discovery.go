@@ -4,8 +4,6 @@ import (
 	"context"
 	"errors"
 
-	wailsrt "github.com/wailsapp/wails/v2/pkg/runtime"
-
 	"xquakshell/internal/usecase"
 )
 
@@ -98,7 +96,7 @@ func (a *AppAPI) EmitDiscoveryTreeChanged(connectionID, nodeID string) {
 	if a == nil || a.ctx == nil {
 		return
 	}
-	wailsrt.EventsEmit(a.ctx, EventDiscoveryTreeChanged, DiscoveryTreeChangedPayload{
+	a.emit(EventDiscoveryTreeChanged, DiscoveryTreeChangedPayload{
 		ConnectionID: connectionID,
 		NodeID:       nodeID,
 	})

@@ -2,7 +2,8 @@
   import { t } from '../i18n/messages';
   import { createEventDispatcher } from 'svelte';
   import { get } from 'svelte/store';
-  import { ArrowRightLeft, CopyPlus, FolderPlus, MonitorDot, Pencil, Star, Trash2 } from 'lucide-svelte';
+  import { ArrowRightLeft, CopyPlus, ExternalLink, FolderPlus, MonitorDot, Pencil, Star, Trash2 } from 'lucide-svelte';
+  import { openConnectionInWindow } from '../actions/detachActions';
   import { connections, selectedConnectionIds, selectedConnectionId } from '../stores/appState';
   import { canWrite, requestVaultMove, teams } from '../stores/teamState';
   import { duplicateConnections } from '../actions/connectionActions';
@@ -61,6 +62,13 @@
   $: movable = [...here].every((v) => v === '' || canWrite($teams.find((x) => x.vault === v)));
   $: offerMove = ($teams.length > 0 || [...here].some(Boolean)) && moveTargets.length > 0 && movable;
 
+  // Each selected connection gets its own window, opening the connection first when it is not.
+  function openInWindow() {
+    const target = selection();
+    closeActiveContextMenu();
+    for (const id of target) void openConnectionInWindow(id);
+  }
+
   function moveTo(vault: string) {
     const connectionIds = selection();
     closeActiveContextMenu();
@@ -106,6 +114,10 @@
       <button class="menu-item" on:click={() => dispatch('edit')} role="menuitem">
         <Pencil size={12} />
         <span>{$t('common.edit')}</span>
+      </button>
+      <button class="menu-item" on:click={openInWindow} role="menuitem">
+        <ExternalLink size={12} />
+        <span>{$t('tree.action.openInWindow')}</span>
       </button>
       <button class="menu-item" on:click={duplicate} role="menuitem">
         <CopyPlus size={12} />

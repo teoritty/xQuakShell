@@ -4,8 +4,6 @@ import (
 	"context"
 	"fmt"
 
-	wailsrt "github.com/wailsapp/wails/v2/pkg/runtime"
-
 	"xquakshell/internal/usecase"
 )
 
@@ -32,18 +30,18 @@ func (a *AppAPI) onPassphraseRequest(ctx context.Context, question usecase.Passp
 	if a.ctx == nil {
 		return "", fmt.Errorf("no wails context for passphrase request")
 	}
-	return a.passphrasePrompts.Ask(ctx, question, passphrasePromptEmitter{ctx: a.ctx})
+	return a.passphrasePrompts.Ask(ctx, question, passphrasePromptEmitter{api: a})
 }
 
 // passphrasePromptEmitter turns prompt lifecycle calls into frontend events. The payloads carry no
 // secret in either direction; the passphrase itself only ever travels frontend-to-backend, as the
 // argument of ResolvePassphrase.
 type passphrasePromptEmitter struct {
-	ctx context.Context
+	api *AppAPI
 }
 
 func (e passphrasePromptEmitter) ShowPassphrasePrompt(p usecase.PassphrasePrompt) {
-	wailsrt.EventsEmit(e.ctx, EventPassphraseRequired, map[string]any{
+	e.api.emit(EventPassphraseRequired, map[string]any{
 		"requestId":  p.RequestID,
 		"identityId": p.IdentityID,
 		"label":      p.Label,
@@ -52,5 +50,5 @@ func (e passphrasePromptEmitter) ShowPassphrasePrompt(p usecase.PassphrasePrompt
 }
 
 func (e passphrasePromptEmitter) DismissPassphrasePrompt(requestID string) {
-	wailsrt.EventsEmit(e.ctx, EventPassphrasePromptClosed, map[string]string{"requestId": requestID})
+	e.api.emit(EventPassphrasePromptClosed, map[string]string{"requestId": requestID})
 }

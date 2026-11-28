@@ -1,6 +1,6 @@
 module xquakshell
 
-go 1.26.10
+go 1.26.11
 
 require (
 	filippo.io/age v1.3.2
@@ -8,7 +8,7 @@ require (
 	github.com/bytemare/ksf v0.5.0
 	github.com/bytemare/opaque v0.18.0
 	github.com/google/uuid v1.6.0
-	github.com/gorilla/websocket v1.5.3
+	github.com/gorilla/websocket v1.5.4-0.20240701034025-d67f41855da4
 	github.com/kayrus/putty v1.0.5
 	github.com/pkg/sftp v1.13.12
 	github.com/wailsapp/wails/v2 v2.17.0

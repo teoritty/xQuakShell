@@ -111,6 +111,17 @@ export interface AppGateway extends SyncGateway, TeamGateway {
 
   CloseSession(arg1: string): Promise<void>;
 
+  // Detached windows (ADR-024).
+  PrepareDetachTab(arg1: string): Promise<void>;
+
+  DetachTab(arg1: wails.DetachRequestDTO): Promise<void>;
+
+  AckDetachedTabReturned(arg1: string): Promise<void>;
+
+  CancelDetachTab(arg1: string): Promise<void>;
+
+  DetachDropPoint(): Promise<wails.DropPointDTO>;
+
   CopyLocalPath(arg1: string, arg2: string): Promise<void>;
 
   CreateFilePath(arg1: string, arg2: string, arg3: string): Promise<void>;

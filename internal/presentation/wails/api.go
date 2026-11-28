@@ -4,8 +4,6 @@ import (
 	"context"
 	"log/slog"
 
-	wailsrt "github.com/wailsapp/wails/v2/pkg/runtime"
-
 	"xquakshell/internal/domain"
 	domainplugin "xquakshell/internal/domain/plugin"
 	"xquakshell/internal/presentation/logwindow"
@@ -73,6 +71,7 @@ type AppAPI struct {
 	bindings                    BindingCommands
 	pluginOffers                PluginOfferCommands
 	pluginData                  PluginDataCommands
+	windows                     detachedWindows // ADR-024; see emit.go and handlers_detach.go
 }
 
 // NewAppAPI creates a new AppAPI with the given dependencies.
@@ -196,7 +195,7 @@ func (a *AppAPI) emitDebugLogWindowChanged(enabled bool) {
 	if a == nil || a.ctx == nil {
 		return
 	}
-	wailsrt.EventsEmit(a.ctx, EventDebugLogWindowChanged, map[string]bool{"enabled": enabled})
+	a.emit(EventDebugLogWindowChanged, map[string]bool{"enabled": enabled})
 }
 
 // SyncDebugLogWindow starts or stops the debug log viewer subprocess.
@@ -245,7 +244,7 @@ func (a *AppAPI) OnEmbedReady(desc domain.SessionEmbedDescriptor) {
 		return
 	}
 	slog.Debug("embed: emitting SessionEmbedReady to frontend", "pluginId", desc.PluginID, "sessionId", desc.SessionID, "uiUrl", desc.UIUrl, "tunnelUrl", desc.TunnelUrl)
-	wailsrt.EventsEmit(a.ctx, EventSessionEmbedReady, SessionEmbedToDTO(desc))
+	a.emit(EventSessionEmbedReady, SessionEmbedToDTO(desc))
 }
 
 // SetGitHubServices wires GitHub repository and plugin services.
@@ -292,6 +291,7 @@ func (a *AppAPI) SetContext(ctx context.Context) {
 // cannot hold the window open forever either.
 func (a *AppAPI) Shutdown() {
 	a.StopDebugLogWindow()
+	a.stopDetachedWindows()
 	if a.pingMgr != nil {
 		a.pingMgr.Stop()
 	}
@@ -354,6 +354,9 @@ func (a *AppAPI) onLockoutTriggered() {
 // the live SSH connections while the vault data they were built from still exists; locking first
 // would leave both alive with nothing to reconcile them against.
 func (a *AppAPI) lockNow() {
+	// Detached windows hand their tabs back before anything closes, while each window can still
+	// say what its terminal shows (ADR-024).
+	a.returnDetachedTabs()
 	// Sync stops before anything else: its keys live in the vault about to close, and a round
 	// still running would be the last thing holding them.
 	a.stopSync()
@@ -372,7 +375,7 @@ func (a *AppAPI) lockNow() {
 	// a credential in memory that nothing on screen can act on.
 	a.pendingRecovery.clear()
 	if a.ctx != nil {
-		wailsrt.EventsEmit(a.ctx, EventVaultLocked, nil)
+		a.emit(EventVaultLocked, nil)
 	}
 }
 
@@ -408,7 +411,7 @@ func (a *AppAPI) restartPing(settings domain.PingSettings) {
 		for _, r := range results {
 			dtos = append(dtos, PingResultDTO{ConnectionID: r.ConnectionID, Reachable: r.Reachable, LatencyMs: r.LatencyMs})
 		}
-		wailsrt.EventsEmit(a.ctx, EventPingUpdated, dtos)
+		a.emit(EventPingUpdated, dtos)
 	})
 }
 

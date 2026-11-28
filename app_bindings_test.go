@@ -56,6 +56,9 @@ var notBound = map[string]string{
 	"StopDebugLogWindow":             "lifecycle, driven from the backend",
 	"SyncDebugLogWindow":             "lifecycle, driven from the backend",
 	"Shutdown":                       "lifecycle, driven by Wails on App",
+	"SetEventSink":                   "wiring, main_detach.go",
+	"SetDetachCommands":              "wiring, main_detach.go",
+	"EmitToMainWindow":               "the detached-window hub's way to the main window, not a frontend call",
 }
 
 func exportedMethods(v any) []string {

@@ -32,6 +32,8 @@
   // The close and cycle hotkeys address whatever the tab bar shows — an SSH session or a plugin
   // surface (ADR-015) — so they route through the tab layer, not the session one.
   import { focusNextTab, focusPrevTab, closeActiveTab } from './actions/tabActions';
+  import { startDetachedTabs } from './actions/detachActions';
+  import DetachDropOverlay from './lib/DetachDropOverlay.svelte';
   import { getSettings, applyAppearanceSettings } from './actions/settingsActions';
   import { parseHotkeyEvent } from './hotkeys/hotkeys';
   import WelcomeScreen from './lib/WelcomeScreen.svelte';
@@ -116,6 +118,7 @@
     subscribeToEvents();
     subscribeSyncEvents();
     const stopReconnectWatcher = startAutoReconnect();
+    const stopDetachedTabs = startDetachedTabs();
     initPluginContributionEvents();
     initPluginViewMessageEvents();
     void refreshPluginContributions();
@@ -204,6 +207,7 @@
       window.removeEventListener('keydown', hotkeyHandler, true);
       window.removeEventListener('app-settings-updated', settingsChanged as EventListener);
       stopReconnectWatcher();
+      stopDetachedTabs();
     };
   });
 
@@ -294,6 +298,7 @@
 
 <ErrorDialog />
 <ConflictDialog />
+<DetachDropOverlay />
 
 <!--
   Outside the vault gate on purpose. A key is handed over on three occasions - creating a vault,

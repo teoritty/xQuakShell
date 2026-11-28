@@ -11,6 +11,7 @@
   import { closeSession } from '../actions/sessionActions';
   import { reconnectNow, stopAutoReconnect } from '../actions/reconnectActions';
   import { reconnectCountdowns } from '../stores/reconnectState';
+  import { registerSnapshotSource, takeStagedPath } from '../terminal/tabSnapshot';
   import { secondsRemaining } from './reconnect/reconnectPolicy';
   import { connectionProtocols } from '../actions/protocolActions';
   import { hasFilePanel } from './filePanelCapability';
@@ -23,6 +24,14 @@
 
   // Rebuilt when the session changes, so the terminal is never wired to the previous tab's id.
   $: sessionIO = sessionTerminalIO(session.sessionId);
+
+  // A moved tab carries the directories its file panes had open. The panes bind currentPath, so
+  // this component publishes both into the snapshot and seeds the local pane's back before it
+  // mounts; the remote pane takes its staged path itself, at the moment the readiness latch fires.
+  let remotePanePath = '';
+  let localPanePath = takeStagedPath(session.sessionId, 'localPane');
+  const offRemotePaneSnap = registerSnapshotSource(session.sessionId, 'remotePane', async () => ({ path: remotePanePath }));
+  const offLocalPaneSnap = registerSnapshotSource(session.sessionId, 'localPane', async () => ({ path: localPanePath }));
 
 
   let splitRatio = 70;
@@ -100,6 +109,8 @@
   }
   onDestroy(() => {
     if (tick) clearInterval(tick);
+    offRemotePaneSnap();
+    offLocalPaneSnap();
   });
 </script>
 
@@ -162,7 +173,7 @@
       ></div>
       <div class="files-column" style="flex: {100 - splitRatio}">
         <div class="remote-files" style="flex: {fileSplitRatio}">
-          <FileTree sessionId={session.sessionId} />
+          <FileTree sessionId={session.sessionId} bind:currentPath={remotePanePath} />
         </div>
         <div
           class="split-handle-v"
@@ -171,7 +182,7 @@
           aria-orientation="horizontal"
         ></div>
         <div class="local-files" style="flex: {100 - fileSplitRatio}">
-          <LocalFileTree />
+          <LocalFileTree bind:currentPath={localPanePath} />
         </div>
       </div>
       {/if}

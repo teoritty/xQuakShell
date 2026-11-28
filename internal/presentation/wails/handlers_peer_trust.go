@@ -3,8 +3,6 @@ package wails
 import (
 	"fmt"
 
-	wailsrt "github.com/wailsapp/wails/v2/pkg/runtime"
-
 	"xquakshell/internal/usecase"
 )
 
@@ -34,7 +32,7 @@ func (a *AppAPI) onPeerTrustRequired(sessionID, subject, fingerprint string, mis
 	if a.ctx == nil {
 		return
 	}
-	wailsrt.EventsEmit(a.ctx, EventPeerTrustRequired, map[string]interface{}{
+	a.emit(EventPeerTrustRequired, map[string]interface{}{
 		"sessionId":   sessionID,
 		"subject":     subject,
 		"fingerprint": fingerprint,

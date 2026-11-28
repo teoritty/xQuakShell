@@ -15,6 +15,7 @@ import (
 	"xquakshell/internal/infra/locale"
 	"xquakshell/internal/infra/plugin/sandbox"
 	"xquakshell/internal/infra/portable"
+	"xquakshell/internal/presentation/detachwin"
 	"xquakshell/internal/presentation/logwindow"
 )
 
@@ -54,6 +55,13 @@ func viewerLocaleCatalog() domain.LocaleCatalog {
 func main() {
 	if logwindow.IsViewerMode(os.Args) {
 		logwindow.RunViewerApp(os.Args, assets, viewerLocaleCatalog())
+		return
+	}
+	// A detached window holds no session and never opens the vault - it asks the running
+	// application over its pipe - so like the log viewer it starts before the data-root claim the
+	// application it belongs to already holds (ADR-024).
+	if detachwin.IsWindowMode(os.Args) {
+		detachwin.RunWindowApp(detachedWindowConfig())
 		return
 	}
 	// The sandbox shim is this binary confining itself and then becoming a plugin. It has to be

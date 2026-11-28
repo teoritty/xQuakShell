@@ -9,6 +9,7 @@ import { get } from 'svelte/store';
 import { activeTabId, sessions } from '../stores/appState';
 import { surfaces, resolveTab } from '../stores/surfaceState';
 import { localTerminals } from '../stores/localTerminalState';
+import { isDetached } from '../stores/detachedTabs';
 import { closeSession } from './sessionActions';
 import { closeSurface as closeSurfaceRpc } from '../api/surfaces';
 import { closeLocalTerminal } from '../api/localTerminal';
@@ -71,7 +72,8 @@ export function focusPrevTab(): void {
 }
 
 function cycleTab(direction: 1 | -1): void {
-  const ids = allTabIds();
+  // A tab in a detached window is not on this window's screen; cycling onto it would focus nothing.
+  const ids = allTabIds().filter((id) => !isDetached(id));
   if (ids.length === 0) return;
   const currentIdx = Math.max(0, ids.indexOf(get(activeTabId)));
   const nextIdx = (currentIdx + direction + ids.length) % ids.length;

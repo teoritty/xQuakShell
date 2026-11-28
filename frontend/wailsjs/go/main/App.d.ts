@@ -5,6 +5,8 @@ import {json} from '../models';
 
 export function AcceptTeamInvitation(arg1:string):Promise<void>;
 
+export function AckDetachedTabReturned(arg1:string):Promise<void>;
+
 export function AcknowledgeRecoveryKey():Promise<void>;
 
 export function AcknowledgeSyncDevices(arg1:Array<string>):Promise<void>;
@@ -14,6 +16,8 @@ export function AddGitHubRepository(arg1:wails.AddGitHubRepositoryRequest):Promi
 export function ApplyDiscoveryNodeDetails(arg1:string,arg2:string,arg3:string,arg4:Record<string, string>):Promise<void>;
 
 export function BindCredential(arg1:wails.CredentialBindingDTO):Promise<void>;
+
+export function CancelDetachTab(arg1:string):Promise<void>;
 
 export function CancelPassphrase(arg1:string):Promise<void>;
 
@@ -78,6 +82,10 @@ export function DeletePassword(arg1:string):Promise<void>;
 export function DeployKey(arg1:string,arg2:string):Promise<wails.DeployResultDTO>;
 
 export function DescribeDiscoveryNode(arg1:string,arg2:string,arg3:string):Promise<wails.NodeDetailsDTO>;
+
+export function DetachDropPoint():Promise<wails.DropPointDTO>;
+
+export function DetachTab(arg1:wails.DetachRequestDTO):Promise<void>;
 
 export function DisableAuditSecretLogging():Promise<void>;
 
@@ -252,6 +260,8 @@ export function PlanKeyMigration(arg1:string):Promise<wails.MigrationPlanDTO>;
 export function PlanLocalCopy(arg1:Array<string>,arg2:string):Promise<wails.TransferPlanDTO>;
 
 export function PlanUpload(arg1:string,arg2:Array<string>,arg3:string):Promise<wails.TransferPlanDTO>;
+
+export function PrepareDetachTab(arg1:string):Promise<void>;
 
 export function PreparePluginViewPanel(arg1:string,arg2:string):Promise<string>;
 

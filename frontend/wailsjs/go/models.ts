@@ -605,6 +605,32 @@ export namespace wails {
 	        this.path = source["path"];
 	    }
 	}
+	export class DetachRequestDTO {
+	    tabId: string;
+	    kind: string;
+	    title: string;
+	    snapshot: number[];
+	    x: number;
+	    y: number;
+	    width: number;
+	    height: number;
+	
+	    static createFrom(source: any = {}) {
+	        return new DetachRequestDTO(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.tabId = source["tabId"];
+	        this.kind = source["kind"];
+	        this.title = source["title"];
+	        this.snapshot = source["snapshot"];
+	        this.x = source["x"];
+	        this.y = source["y"];
+	        this.width = source["width"];
+	        this.height = source["height"];
+	    }
+	}
 	export class DialogFieldOptionDTO {
 	    value: string;
 	    label: string;
@@ -916,6 +942,22 @@ export namespace wails {
 	}
 	
 	
+	export class DropPointDTO {
+	    x: number;
+	    y: number;
+	    outside: boolean;
+	
+	    static createFrom(source: any = {}) {
+	        return new DropPointDTO(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.x = source["x"];
+	        this.y = source["y"];
+	        this.outside = source["outside"];
+	    }
+	}
 	export class EnableSyncRequest {
 	    serverUrl: string;
 	    identityKey: string;

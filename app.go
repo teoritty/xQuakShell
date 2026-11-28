@@ -630,3 +630,23 @@ func (a *App) InstallGitHubPlugin(repoURL, releaseTag string, grantSecretAccess 
 func (a *App) UninstallGitHubPlugin(pluginID string, removeData bool) error {
 	return a.api.UninstallGitHubPlugin(pluginID, removeData)
 }
+
+func (a *App) PrepareDetachTab(tabID string) error {
+	return a.api.PrepareDetachTab(tabID)
+}
+
+func (a *App) DetachTab(req presentation.DetachRequestDTO) error {
+	return a.api.DetachTab(req)
+}
+
+func (a *App) AckDetachedTabReturned(tabID string) {
+	a.api.AckDetachedTabReturned(tabID)
+}
+
+func (a *App) CancelDetachTab(tabID string) {
+	a.api.CancelDetachTab(tabID)
+}
+
+func (a *App) DetachDropPoint() presentation.DropPointDTO {
+	return a.api.DetachDropPoint()
+}

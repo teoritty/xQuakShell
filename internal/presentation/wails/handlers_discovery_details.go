@@ -5,8 +5,6 @@ import (
 	"errors"
 	"strings"
 
-	wailsrt "github.com/wailsapp/wails/v2/pkg/runtime"
-
 	domainplugin "xquakshell/internal/domain/plugin"
 )
 
@@ -81,7 +79,7 @@ func (a *AppAPI) EmitNodeDetailsChanged(connectionID, pluginID, nodeID string) {
 	if a == nil || a.ctx == nil {
 		return
 	}
-	wailsrt.EventsEmit(a.ctx, EventPluginNodeDetails, NodeDetailsChangedPayload{
+	a.emit(EventPluginNodeDetails, NodeDetailsChangedPayload{
 		ConnectionID: connectionID,
 		PluginID:     pluginID,
 		NodeID:       nodeID,

@@ -36,7 +36,9 @@
   let ctxMenu = { show: false, x: 0, y: 0, path: '', isDir: false, isEmptyArea: false };
   let expanded: Set<string> = new Set();
   let loading: Set<string> = new Set();
-  let currentPath = '';
+  // Exported, not local: SessionView binds it both ways - it publishes this pane's location into
+  // the tab snapshot, and seeds the location a moved tab carried back before this pane mounts.
+  export let currentPath = '';
   let homeDir = '';
   let selectedPaths: Set<string> = new Set();
   let lastSelectedPath: string | null = null;
@@ -115,7 +117,9 @@
     ({ permissions: showPermissions, owner: showOwner, date: showDate } = prefs.columns);
     showHidden = prefs.showHidden;
     homeDir = (await getUserHomeDir()) || '';
-    currentPath = homeDir;
+    // Empty only for a pane not arriving from another window; one that is keeps the directory
+    // the user had open there instead of starting over at home.
+    if (!currentPath) currentPath = homeDir;
     await loadDir(currentPath);
     expanded.add(currentPath);
     if (rootEl) osDropOff = registerOsDropZone({ el: rootEl, onDrop: handleOsFileDrop });

@@ -4,8 +4,6 @@ import (
 	"context"
 	"errors"
 
-	wailsrt "github.com/wailsapp/wails/v2/pkg/runtime"
-
 	"xquakshell/internal/usecase"
 )
 
@@ -13,7 +11,7 @@ func (a *AppAPI) emitTransferProgress(p usecase.TransferProgress) {
 	if a.ctx == nil {
 		return
 	}
-	wailsrt.EventsEmit(a.ctx, EventTransferProgress, TransferProgressPayload{
+	a.emit(EventTransferProgress, TransferProgressPayload{
 		ID:         p.ID,
 		SessionID:  p.SessionID,
 		Kind:       p.Kind,

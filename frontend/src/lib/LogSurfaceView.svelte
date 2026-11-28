@@ -17,6 +17,7 @@
   } from '../terminal/outputBuffer';
   import { Search, Download, ArrowDown, ChevronUp, ChevronDown } from 'lucide-svelte';
   import { subscribeByIdRaw } from '../terminal/terminalIO';
+  import { registerLogSnapshot, restoreLogLines } from '../logSurface/snapshot';
 
   export let surfaceId: string;
   export let title: string = '';
@@ -42,6 +43,7 @@
   let win: LogWindow = { first: 0, count: 0, topPad: 0, totalHeight: 0 };
   let unsubscribe: (() => void) | null = null;
   let unregisterConsumer: (() => void) | null = null;
+  let unregisterSnapshot: (() => void) | null = null;
   let frame = 0;
 
   /**
@@ -144,6 +146,9 @@
   }
 
   onMount(() => {
+    // Lines this surface showed in another window come first, then whatever arrived meanwhile.
+    restoreLogLines(surfaceId, buffer);
+    unregisterSnapshot = registerLogSnapshot(surfaceId, buffer);
     for (const chunk of takePendingTerminalOutput(surfaceId)) {
       buffer.append(chunk, 'stdout');
     }
@@ -171,6 +176,7 @@
   onDestroy(() => {
     unsubscribe?.();
     unregisterConsumer?.();
+    unregisterSnapshot?.();
     if (frame !== 0) cancelAnimationFrame(frame);
     buffer.flush();
   });

@@ -7,8 +7,6 @@ import (
 	"runtime"
 	"time"
 
-	wailsrt "github.com/wailsapp/wails/v2/pkg/runtime"
-
 	"xquakshell/internal/domain"
 	"xquakshell/internal/pkg/safego"
 )
@@ -50,7 +48,7 @@ func (a *AppAPI) CloseSession(sessionID string) error {
 		a.remoteFS.ClearSessionCache(sessionID)
 	}
 	if a.ctx != nil {
-		wailsrt.EventsEmit(a.ctx, EventSessionClosed, map[string]string{"sessionId": sessionID})
+		a.emit(EventSessionClosed, map[string]string{"sessionId": sessionID})
 	}
 	if a.plugins != nil {
 		a.plugins.PublishCoreEvent(a.reqCtx(), "core.session.closed", map[string]string{
@@ -183,7 +181,7 @@ func (a *AppAPI) onSessionStateChange(session domain.ConnectionSession) {
 	pluginID, _ := a.sessions.PluginIDForSession(session.SessionID)
 	slog.Debug("embed: emitting SessionStateChanged to frontend", "pluginId", pluginID, "sessionId", session.SessionID, "state", string(session.State), "surface", session.Surface)
 	if a.ctx != nil {
-		wailsrt.EventsEmit(a.ctx, EventSessionStateChanged, SessionToDTO(session))
+		a.emit(EventSessionStateChanged, SessionToDTO(session))
 	}
 	if a.plugins != nil {
 		a.plugins.PublishCoreEvent(a.reqCtx(), "core.session.stateChanged", map[string]string{
@@ -197,7 +195,7 @@ func (a *AppAPI) onHostKeyRequest(sessionID string, info domain.HostKeyInfo) {
 	if a.ctx == nil {
 		return
 	}
-	wailsrt.EventsEmit(a.ctx, EventHostKeyRequired, map[string]interface{}{
+	a.emit(EventHostKeyRequired, map[string]interface{}{
 		"sessionId":   sessionID,
 		"host":        info.Host,
 		"keyType":     info.KeyType,
@@ -211,7 +209,7 @@ func (a *AppAPI) onHostKeyRequest(sessionID string, info domain.HostKeyInfo) {
 func (a *AppAPI) onStreamReady(sessionID string, outputCh <-chan []byte) {
 	safego.GoNamed("session.streamOutput", func() { a.streamTerminalOutput(sessionID, outputCh) })
 	if a.ctx != nil {
-		wailsrt.EventsEmit(a.ctx, EventTerminalReady, map[string]interface{}{"sessionId": sessionID})
+		a.emit(EventTerminalReady, map[string]interface{}{"sessionId": sessionID})
 	}
 }
 
@@ -226,7 +224,7 @@ func (a *AppAPI) initSessionPTYAndSFTP(sessionID string) {
 	safego.GoNamed("session.streamOutput", func() { a.streamTerminalOutput(sessionID, outputCh) })
 
 	if a.ctx != nil {
-		wailsrt.EventsEmit(a.ctx, EventSFTPReady, map[string]interface{}{
+		a.emit(EventSFTPReady, map[string]interface{}{
 			"sessionId":   sessionID,
 			"initialPath": initialPath,
 		})
@@ -247,7 +245,7 @@ func (a *AppAPI) streamTerminalOutput(sessionID string, outputCh <-chan []byte) 
 			a.auditSvc.FeedOutput(sessionID, string(batch))
 		}
 		if a.ctx != nil {
-			wailsrt.EventsEmit(a.ctx, EventTerminalOutput, TerminalOutputPayload{
+			a.emit(EventTerminalOutput, TerminalOutputPayload{
 				SessionID: sessionID,
 				Output:    base64.StdEncoding.EncodeToString(batch),
 			})
