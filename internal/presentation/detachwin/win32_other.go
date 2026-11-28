@@ -14,4 +14,4 @@ func CursorScreenPos() (x, y int, ok bool) { return 0, 0, false }
 
 func watchWindowMoves(*moveReporter) error { return nil }
 
-func moveOwnWindow(int, int) bool { return false }
+func moveOwnWindow(int, int) {}

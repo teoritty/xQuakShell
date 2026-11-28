@@ -34,13 +34,14 @@ const (
 // moveOwnWindow places this process's window at an absolute screen point. Wails positions a
 // window relative to the monitor it is already on, which cannot put a window dropped on the second
 // monitor under the pointer; the point here comes from GetCursorPos, in the same coordinates.
-func moveOwnWindow(x, y int) bool {
+// It reports nothing: no caller can act on a failure beyond what it already does,
+// and a window that is gone by the time we move it is a window already being closed.
+func moveOwnWindow(x, y int) {
 	hwnd := processWindow(windows.GetCurrentProcessId())
 	if hwnd == 0 {
-		return false
+		return
 	}
-	ok, _, _ := procSetWindowPos.Call(uintptr(hwnd), 0, uintptr(x), uintptr(y), 0, 0, swpNoSize|swpNoZOrder|swpNoActivate)
-	return ok != 0
+	procSetWindowPos.Call(uintptr(hwnd), 0, uintptr(x), uintptr(y), 0, 0, swpNoSize|swpNoZOrder|swpNoActivate)
 }
 
 const (
