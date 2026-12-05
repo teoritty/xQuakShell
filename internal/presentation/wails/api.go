@@ -395,26 +395,6 @@ func (a *AppAPI) VaultExists() bool {
 // its lockout timer, ping manager and log level right away rather than on the
 // next restart. Keeping it in one place is what stops the two entry points from
 // drifting apart.
-// restartPing applies ping settings and starts the manager with the callback that publishes
-// results to the frontend. Both the unlock path and a settings save need exactly this, and having
-// it twice is what let the two drift apart in the first place.
-func (a *AppAPI) restartPing(settings domain.PingSettings) {
-	if a.pingMgr == nil {
-		return
-	}
-	a.pingMgr.UpdateSettings(settings)
-	a.pingMgr.Start(func(results []usecase.PingResult) {
-		if a.ctx == nil {
-			return
-		}
-		dtos := make([]PingResultDTO, 0, len(results))
-		for _, r := range results {
-			dtos = append(dtos, PingResultDTO{ConnectionID: r.ConnectionID, Reachable: r.Reachable, LatencyMs: r.LatencyMs})
-		}
-		a.emit(EventPingUpdated, dtos)
-	})
-}
-
 func (a *AppAPI) afterVaultOpened() {
 	data, err := a.vaultRepo.GetData()
 	if err == nil && data.Settings != nil {

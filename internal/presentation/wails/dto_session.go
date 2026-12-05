@@ -59,6 +59,13 @@ type PingResultDTO struct {
 	LatencyMs    int64  `json:"latencyMs"`
 }
 
+// PingCycleStateDTO brackets a run of PingUpdated events: Running is true when
+// a cycle starts and false when it ends, so the UI can gate the manual re-ping
+// button and keep pending spinners from outliving the cycle.
+type PingCycleStateDTO struct {
+	Running bool `json:"running"`
+}
+
 func SessionToDTO(s domain.ConnectionSession) SessionDTO {
 	return SessionDTO{
 		SessionID:      s.SessionID,

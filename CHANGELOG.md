@@ -55,6 +55,12 @@ moment, empty state included: the connection glyph and a hint to pick a connecti
 or to create one, when the vault holds none. Selecting a row replaces it with the editor exactly as
 before; a selected discovery node still takes the slot.
 
+**Ping answers arrive one by one, and a re-ping button.** Latency dots no longer wait for the
+slowest host: each result is published the moment its dial answers, so at startup hosts light up
+as they reply. The connection toolbar gained a button that starts a fresh cycle immediately —
+rows return to their pending spinners and answers stream back per host — and it is disabled while
+any cycle is running.
+
 ## [1.5.0] — 2026-11-04
 
 ### Compatibility

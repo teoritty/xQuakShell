@@ -19,6 +19,7 @@ const (
 	EventSFTPReady                  = "SFTPReady"
 	EventTerminalReady              = "TerminalReady"
 	EventPingUpdated                = "PingUpdated"
+	EventPingCycleUpdated           = "PingCycleUpdated"
 	EventTransferCompleted          = "TransferCompleted"
 	EventFileEdited                 = "FileEdited"
 	EventPluginContributionsChanged = "PluginContributionsChanged"

@@ -65,9 +65,16 @@
   border-radius: 2px;
 }
 
-.remote-tree .toolbar-btn:hover {
+.remote-tree .toolbar-btn:not(:disabled):hover {
   background: var(--bg-hover);
   color: var(--text-primary);
+}
+
+/* The re-ping button while a cycle runs: present but untouchable, so the
+   click cannot be swallowed by the backend's single-flight skip. */
+.remote-tree .toolbar-btn:disabled {
+  cursor: default;
+  opacity: 0.45;
 }
 
 .remote-tree .toolbar-spacer {

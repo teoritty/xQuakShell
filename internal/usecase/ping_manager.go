@@ -18,6 +18,11 @@ type PingResult struct {
 
 type PingEventHandler func(results []PingResult)
 
+// PingCycleHandler announces a cycle's start (true) and end (false). The UI
+// uses it to spin pending indicators on manual re-ping and to gate the
+// re-ping button while a cycle is running.
+type PingCycleHandler func(running bool)
+
 type pingJob struct {
 	connID string
 	host   string
@@ -29,6 +34,7 @@ type PingManager struct {
 	settings       domain.PingSettings
 	results        map[string]PingResult
 	handler        PingEventHandler
+	cycleHandler   PingCycleHandler
 	cancel         context.CancelFunc
 	connRepo       domain.ConnectionRepository
 	protocolLookup domain.ConnectionProtocolLookup
@@ -54,9 +60,10 @@ func NewPingManager(connRepo domain.ConnectionRepository, settings domain.PingSe
 	}
 }
 
-func (pm *PingManager) Start(handler PingEventHandler) {
+func (pm *PingManager) Start(handler PingEventHandler, cycle PingCycleHandler) {
 	pm.mu.Lock()
 	pm.handler = handler
+	pm.cycleHandler = cycle
 	if pm.cancel != nil {
 		pm.cancel()
 	}
@@ -196,18 +203,32 @@ func (pm *PingManager) run(ctx context.Context) {
 
 func (pm *PingManager) tryBeginCycle() bool {
 	pm.cycleMu.Lock()
-	defer pm.cycleMu.Unlock()
 	if pm.cycleRunning {
+		pm.cycleMu.Unlock()
 		return false
 	}
 	pm.cycleRunning = true
+	pm.cycleMu.Unlock()
+	// A skipped cycle announces nothing: the running one announced itself, and
+	// a second start would leave the UI spinning on a cycle that never runs.
+	pm.emitCycle(true)
 	return true
+}
+
+func (pm *PingManager) emitCycle(running bool) {
+	pm.mu.RLock()
+	h := pm.cycleHandler
+	pm.mu.RUnlock()
+	if h != nil {
+		h(running)
+	}
 }
 
 func (pm *PingManager) endCycle() {
 	pm.cycleMu.Lock()
 	pm.cycleRunning = false
 	pm.cycleMu.Unlock()
+	pm.emitCycle(false)
 }
 
 func (pm *PingManager) pingAll(ctx context.Context) {

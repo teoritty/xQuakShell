@@ -3,6 +3,7 @@
   import { ChevronsDownUp, ChevronsUpDown, Download, FolderPlus, MonitorDot, RefreshCw, SquareTerminal } from 'lucide-svelte';
   import { openLocalTerminal } from '../../actions/localTerminalActions';
   import { refreshPings } from '../../api/connections';
+  import { pingResults, pingRunning } from '../../stores/appState';
   import type { MenuAnchorRect } from '../clampMenuPosition';
   import './remoteTreeShared.css';
 
@@ -24,6 +25,14 @@
   function handleImport(e: MouseEvent) {
     const rect = (e.currentTarget as HTMLElement).getBoundingClientRect();
     onImport({ left: rect.left, top: rect.top, right: rect.right, bottom: rect.bottom });
+  }
+
+  function handleRefreshPings() {
+    if ($pingRunning) return;
+    // Emptying the results puts every row back to its pre-result spinner, so the manual
+    // cycle looks and behaves like the startup one; answers stream back in per host.
+    pingResults.set(new Map());
+    void refreshPings();
   }
 </script>
 
@@ -51,7 +60,12 @@
     <Download size={14} />
   </button>
   <div class="toolbar-spacer"></div>
-  <button class="toolbar-btn" on:click={() => void refreshPings()} title={$t('tree.action.refreshPings')}>
+  <button
+    class="toolbar-btn"
+    disabled={$pingRunning}
+    on:click={handleRefreshPings}
+    title={$t('tree.action.refreshPings')}
+  >
     <RefreshCw size={14} />
   </button>
   <button class="toolbar-btn" on:click={onExpandAll} title={$t('tree.action.expandAll')}>

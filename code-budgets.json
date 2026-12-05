@@ -49,7 +49,7 @@
         "scriptCodeLines": 85
       },
       "frontend/src/lib/ConnectionDetails.svelte": {
-        "codeLines": 290,
+        "codeLines": 293,
         "scriptCodeLines": 210
       },
       "frontend/src/lib/FileTree.svelte": {
@@ -120,7 +120,7 @@
         "nesting": 1
       },
       "frontend/src/events/subscribe.ts::subscribeToEvents": {
-        "codeLines": 146,
+        "codeLines": 140,
         "params": 0,
         "nesting": 2
       },

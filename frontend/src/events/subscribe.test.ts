@@ -8,6 +8,7 @@ import {
   folders,
   connections,
   identities,
+  pingRunning,
   type Session,
   type TransferItem,
 } from '../stores/appState';
@@ -142,10 +143,22 @@ subscribeToEvents();
   assert(!get(sftpReadyPaths).has('s1'), 'SessionClosed clears the sftpReadyPaths entry');
 }
 
+// --- PingCycleUpdated: pingRunning gate -----------------------------------
+
+{
+  reset();
+  pingRunning.set(false);
+  handlers.get('PingCycleUpdated')!({ running: true });
+  assert(get(pingRunning) === true, 'PingCycleUpdated running=true sets pingRunning');
+  handlers.get('PingCycleUpdated')!({ running: false });
+  assert(get(pingRunning) === false, 'PingCycleUpdated running=false clears pingRunning');
+}
+
 // --- HostKeyRequired / PingUpdated presence -------------------------------
 
 assert(handlers.has('HostKeyRequired'), 'HostKeyRequired handler registered');
 assert(handlers.has('PingUpdated'), 'PingUpdated handler registered');
+assert(handlers.has('PingCycleUpdated'), 'PingCycleUpdated handler registered');
 assert(handlers.has('FileEdited'), 'FileEdited handler registered');
 
 console.log('subscribe.test passed');

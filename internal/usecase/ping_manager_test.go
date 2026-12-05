@@ -248,6 +248,33 @@ func TestPingSingleUsesLimiter(t *testing.T) {
 	}
 }
 
+func TestPingAllPublishesCycleStartAndEnd(t *testing.T) {
+	pm := newTestPingManager(testConnections(2), 1, &recordingPinger{delay: 50 * time.Millisecond})
+
+	var mu sync.Mutex
+	var states []bool
+	pm.cycleHandler = func(running bool) {
+		mu.Lock()
+		states = append(states, running)
+		mu.Unlock()
+	}
+
+	done := make(chan struct{})
+	go func() {
+		pm.pingAll(context.Background())
+		close(done)
+	}()
+	time.Sleep(10 * time.Millisecond)
+	pm.pingAll(context.Background())
+	<-done
+
+	mu.Lock()
+	defer mu.Unlock()
+	if len(states) != 2 || !states[0] || states[1] {
+		t.Fatalf("cycle states = %v, want [true false]; a cycle must announce its start and its end once, and a cycle skipped by single-flight must announce nothing", states)
+	}
+}
+
 func TestPingManagerRefreshAllRunsImmediateCycle(t *testing.T) {
 	pm := newTestPingManager(testConnections(3), 2, &recordingPinger{delay: 10 * time.Millisecond})
 

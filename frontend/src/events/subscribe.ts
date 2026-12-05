@@ -3,7 +3,7 @@ import { getRuntime } from '../backend/context';
 import {
   folders, connections, sessions, identities,
   vaultUnlocked, transfers, transferCompleted, pendingHostKey, enqueuePeerTrust,
-  pingResults, editingFiles, activeTabId, updateStatus,
+  pingResults, pingRunning, editingFiles, activeTabId, updateStatus,
   type Session, type SessionEmbed,
   type TransferItem, type HostKeyEvent, type PeerTrustEvent, type PingResult,
 } from '../stores/appState';
@@ -153,12 +153,33 @@ function subscribeLocalTerminalLifecycle(rt: NonNullable<ReturnType<typeof getRu
   });
 }
 
+// Ping in its two event flavours: the streamed results and the cycle bracket
+// around them. Its own function because subscribeToEvents is at its size
+// budget, and both events belong to one piece of UI state anyway.
+function subscribePing(rt: NonNullable<ReturnType<typeof getRuntime>>): void {
+  rt.EventsOn('PingUpdated', (data: PingResult[]) => {
+    const map = new Map<string, PingResult>();
+    if (Array.isArray(data)) {
+      for (const r of data) map.set(r.connectionId, r);
+    }
+    pingResults.set(map);
+  });
+
+  // The cycle bracket gates the manual re-ping button: without it a click
+  // during a running cycle only ever logged "cycle skipped, previous still
+  // running" and looked dead.
+  rt.EventsOn('PingCycleUpdated', (data: { running: boolean }) => {
+    pingRunning.set(!!data?.running);
+  });
+}
+
 export function subscribeToEvents(): void {
   const rt = getRuntime();
   if (!rt) return;
 
   subscribeTerminalOutput(rt);
   subscribeLocalTerminalLifecycle(rt);
+  subscribePing(rt);
 
   rt.EventsOn('SFTPReady', (data: { sessionId: string; initialPath?: string }) => {
     if (!data?.sessionId) return;
@@ -301,14 +322,6 @@ export function subscribeToEvents(): void {
   // reverse race, where the check finished before the frontend was listening.
   rt.EventsOn('UpdateAvailable', (status: UpdateStatus) => {
     updateStatus.set(status);
-  });
-
-  rt.EventsOn('PingUpdated', (data: PingResult[]) => {
-    const map = new Map<string, PingResult>();
-    if (Array.isArray(data)) {
-      for (const r of data) map.set(r.connectionId, r);
-    }
-    pingResults.set(map);
   });
 
   // ADR-014. The payload names the changed node, but the read side is a
