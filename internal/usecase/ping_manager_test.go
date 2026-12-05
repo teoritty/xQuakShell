@@ -247,3 +247,65 @@ func TestPingSingleUsesLimiter(t *testing.T) {
 		t.Fatalf("peak concurrent = %d, want <= 2", pinger.peak)
 	}
 }
+
+// steppedPinger answers each address with its own delay, so a test can tell a
+// result that arrived during the cycle from one that arrived only when the
+// whole cycle finished.
+type steppedPinger struct {
+	delays map[string]time.Duration
+}
+
+func (p *steppedPinger) Ping(ctx context.Context, network, address string) error {
+	select {
+	case <-ctx.Done():
+		return ctx.Err()
+	case <-time.After(p.delays[address]):
+		return nil
+	}
+}
+
+func TestPingAllPublishesEachResultAsItArrives(t *testing.T) {
+	conns := []domain.Connection{
+		{ID: "fast", Host: "fast.example", Port: 22},
+		{ID: "slow", Host: "slow.example", Port: 22},
+	}
+	pinger := &steppedPinger{delays: map[string]time.Duration{
+		domain.HostPort("fast.example", 22): 10 * time.Millisecond,
+		domain.HostPort("slow.example", 22): 400 * time.Millisecond,
+	}}
+	pm := newTestPingManager(conns, 2, pinger)
+
+	var mu sync.Mutex
+	var snapshots [][]string
+	pm.handler = func(results []PingResult) {
+		ids := make([]string, 0, len(results))
+		for _, r := range results {
+			ids = append(ids, r.ConnectionID)
+		}
+		mu.Lock()
+		snapshots = append(snapshots, ids)
+		mu.Unlock()
+	}
+
+	pm.pingAll(context.Background())
+
+	mu.Lock()
+	defer mu.Unlock()
+	if len(snapshots) < 2 {
+		t.Fatalf("handler calls = %d, want >= 2; a host that already answered must be published while a slower one is still dialing", len(snapshots))
+	}
+	first := make(map[string]bool)
+	for _, id := range snapshots[0] {
+		first[id] = true
+	}
+	if !first["fast"] {
+		t.Errorf("first publish = %v, want it to contain \"fast\"; the answered host must reach the UI without waiting for the slow dial", snapshots[0])
+	}
+	if first["slow"] {
+		t.Errorf("first publish = %v, want it to exclude \"slow\"; publishing the slow host in the first snapshot means the cycle still batches its results", snapshots[0])
+	}
+	last := snapshots[len(snapshots)-1]
+	if len(last) != 2 {
+		t.Errorf("last publish = %v, want both hosts; every result of the cycle must be published", last)
+	}
+}

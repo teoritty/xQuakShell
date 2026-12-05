@@ -215,32 +215,29 @@ func (pm *PingManager) pingAll(ctx context.Context) {
 		return
 	}
 
-	jobs := make([]pingJob, 0, len(conns))
+	jobsCh := make(chan pingJob, len(conns))
+	nJobs := 0
 	for _, c := range conns {
 		host := c.EffectiveHost()
 		port := pm.effectivePort(c)
 		if host == "" || port <= 0 {
 			continue
 		}
-		jobs = append(jobs, pingJob{connID: c.ID, host: host, port: port})
+		nJobs++
+		jobsCh <- pingJob{connID: c.ID, host: host, port: port}
 	}
-	if len(jobs) == 0 {
+	close(jobsCh)
+	if nJobs == 0 {
 		return
 	}
 
 	settings := pm.currentSettings()
 	workers := settings.EffectiveMaxConcurrent()
-	if workers > len(jobs) {
-		workers = len(jobs)
+	if workers > nJobs {
+		workers = nJobs
 	}
 
-	jobsCh := make(chan pingJob, len(jobs))
-	for _, job := range jobs {
-		jobsCh <- job
-	}
-	close(jobsCh)
-
-	resultsCh := make(chan PingResult, len(jobs))
+	resultsCh := make(chan PingResult, len(conns))
 	var wg sync.WaitGroup
 	for i := 0; i < workers; i++ {
 		wg.Add(1)
@@ -259,18 +256,24 @@ func (pm *PingManager) pingAll(ctx context.Context) {
 			}
 		})
 	}
-	wg.Wait()
-	close(resultsCh)
-
-	pm.mu.Lock()
+	// Each result is published the moment it lands, not once the cycle ends: a
+	// batched cycle made every answered host wait for the slowest dial, so at
+	// startup one unreachable connection hid every latency dot for a full dial
+	// timeout. PingSingle already publishes this way; the cycle now matches it.
+	// One consumer, not the workers themselves, keeps the publishes ordered so
+	// an older snapshot can never overwrite a newer one in the UI.
+	safego.GoNamed("ping.closer", func() {
+		wg.Wait()
+		close(resultsCh)
+	})
 	for r := range resultsCh {
+		pm.mu.Lock()
 		pm.results[r.ConnectionID] = r
-	}
-	handler := pm.handler
-	pm.mu.Unlock()
-
-	if handler != nil {
-		handler(pm.GetResults())
+		handler := pm.handler
+		pm.mu.Unlock()
+		if handler != nil {
+			handler(pm.GetResults())
+		}
 	}
 }
 
