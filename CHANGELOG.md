@@ -53,7 +53,9 @@ one ends only the view. Any number of tabs can be out at once.
 **Connection panel open at startup.** The sidebar's Connection panel now shows from the first
 moment, empty state included: the connection glyph and a hint to pick a connection in the tree —
 or to create one, when the vault holds none. Selecting a row replaces it with the editor exactly as
-before; a selected discovery node still takes the slot.
+before; a selected discovery node still takes the slot. Once a connection has been opened, the
+empty state is spent: closing the editor leaves the slot empty rather than bringing the hint back.
+The hint and the editor occupy the same height, so swapping them does not move the boundary.
 
 **Ping answers arrive one by one, and a re-ping button.** Latency dots no longer wait for the
 slowest host: each result is published the moment its dial answers, so at startup hosts light up

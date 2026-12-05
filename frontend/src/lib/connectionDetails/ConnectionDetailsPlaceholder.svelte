@@ -8,14 +8,20 @@
   import { t } from '../../i18n/messages';
   import { connections, detailsConnection } from '../../stores/appState';
   import { nodeDetailsTarget } from '../../stores/nodeDetailsState';
+  import { placeholderVisible } from './placeholderState';
 
   // Closing the empty panel means "not now": it is armed again on the next start, and it must not
   // pop back the moment the selection later turns empty - a close that un-closes itself is a lie.
   // Sidebar mounts this component unconditionally, so this state lives as long as the run.
   let dismissed = false;
+  // Once the real connection panel has opened, the invitation has been answered: closing that
+  // panel hands the slot to nothing, not back to the placeholder - the connection the user
+  // opened replaces it for the rest of the session.
+  let engaged = false;
+  $: if ($detailsConnection) engaged = true;
 </script>
 
-{#if !dismissed && !$detailsConnection && !$nodeDetailsTarget}
+{#if placeholderVisible({ dismissed, engaged, hasDetails: !!$detailsConnection, hasNodeTarget: !!$nodeDetailsTarget })}
   <div class="connection-placeholder">
     <div class="panel-header">
       <span>{$t('connection.header')}</span>

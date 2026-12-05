@@ -155,12 +155,14 @@
     min-height: 0;
   }
 
-  /* While the connection placeholder is the panel in the slot, the column splits half and half:
-     the tree already flexes at 1 1 0, and so does this block now, so the hint window is the app's
-     invitation at startup rather than a strip under the tree. The dragged ceiling is applied to
-     the block as well, otherwise a small dragged panel would leave the stretched block half
-     background. Older WebKitGTK ignores :has(), and the placeholder keeps its content-sizing. */
-  .sidebar-bottom:has(:global(.connection-placeholder)) {
+  /* Both connection states share this ceiling - the placeholder and the editor. Swapping the hint
+     for the form on the first tree click, and back when nothing is selected again, must not move
+     the boundary: the two panels are the same panel at the same height. The tree already flexes
+     at 1 1 0, and so does this block, so the hint window is the app's invitation at startup rather
+     than a strip under the tree. The dragged ceiling is applied to the block as well, otherwise a
+     small dragged panel would leave the stretched block half background. Older WebKitGTK ignores
+     :has(), and the panels keep their content-sizing. */
+  .sidebar-bottom:has(:global(.connection-details), :global(.connection-placeholder)) {
     flex: 1 1 0;
     max-height: calc(var(--sidebar-bottom-max, 55vh) + 4px);
   }

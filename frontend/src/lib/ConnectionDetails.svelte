@@ -317,10 +317,15 @@
 {/if}
 
 <style>
+  /* Fills the sidebar-bottom block rather than sizing to content: the placeholder panel stretches
+     the same block, and a content-sized editor here would make the boundary jump every time the
+     hint is swapped for the form. The body absorbs the difference and scrolls when content is
+     taller than the slot. */
   .connection-details {
     display: flex;
     flex-direction: column;
-    flex-shrink: 0;
+    flex: 1 1 0;
+    min-height: 0;
     max-height: var(--sidebar-bottom-max, 55vh);
     border-top: 1px solid var(--border-color);
   }
@@ -331,6 +336,8 @@
     flex-direction: column;
     gap: 8px;
     overflow-y: auto;
+    flex: 1 1 auto;
+    min-height: 0;
   }
 
   /* Only groups the shared fields so a viewer's can be disabled at once; it draws nothing. */
