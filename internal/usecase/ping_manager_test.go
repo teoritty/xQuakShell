@@ -248,6 +248,27 @@ func TestPingSingleUsesLimiter(t *testing.T) {
 	}
 }
 
+func TestPingManagerRefreshAllRunsImmediateCycle(t *testing.T) {
+	pm := newTestPingManager(testConnections(3), 2, &recordingPinger{delay: 10 * time.Millisecond})
+
+	published := make(chan []PingResult, 8)
+	pm.handler = func(results []PingResult) { published <- results }
+
+	pm.RefreshAll(context.Background())
+
+	deadline := time.After(2 * time.Second)
+	for {
+		select {
+		case got := <-published:
+			if len(got) == 3 {
+				return
+			}
+		case <-deadline:
+			t.Fatal("RefreshAll published no complete cycle; it must run pingAll now instead of waiting for the ticker")
+		}
+	}
+}
+
 // steppedPinger answers each address with its own delay, so a test can tell a
 // result that arrived during the cycle from one that arrived only when the
 // whole cycle finished.

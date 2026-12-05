@@ -491,6 +491,10 @@ func (a *App) PingConnection(connID string) {
 	a.api.PingConnection(connID)
 }
 
+func (a *App) RefreshPings() {
+	a.api.RefreshPings()
+}
+
 func (a *App) ListLocalPath(dirPath string, includeHidden bool) ([]presentation.LocalNodeDTO, error) {
 	return a.api.ListLocalPath(dirPath, includeHidden)
 }

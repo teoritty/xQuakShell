@@ -1,7 +1,8 @@
 <script lang="ts">
   import { t } from '../../i18n/messages';
-  import { ChevronsDownUp, ChevronsUpDown, Download, FolderPlus, MonitorDot, SquareTerminal } from 'lucide-svelte';
+  import { ChevronsDownUp, ChevronsUpDown, Download, FolderPlus, MonitorDot, RefreshCw, SquareTerminal } from 'lucide-svelte';
   import { openLocalTerminal } from '../../actions/localTerminalActions';
+  import { refreshPings } from '../../api/connections';
   import type { MenuAnchorRect } from '../clampMenuPosition';
   import './remoteTreeShared.css';
 
@@ -9,6 +10,8 @@
   // It needs no tree context - no target folder, no selection - so threading it through
   // RemoteTree.svelte would add wiring to a file that is already over its size baseline and may
   // not grow, in exchange for nothing this button would use.
+  // refreshPings follows the same reasoning: nothing about the tree feeds it and nothing comes
+  // back from it - the new answers arrive as PingUpdated events on their own.
   export let onNewConnection: () => void;
   export let onNewFolder: () => void;
   /** Receives the button's rect so the menu can anchor to it. */
@@ -48,6 +51,9 @@
     <Download size={14} />
   </button>
   <div class="toolbar-spacer"></div>
+  <button class="toolbar-btn" on:click={() => void refreshPings()} title={$t('tree.action.refreshPings')}>
+    <RefreshCw size={14} />
+  </button>
   <button class="toolbar-btn" on:click={onExpandAll} title={$t('tree.action.expandAll')}>
     <ChevronsUpDown size={14} />
   </button>

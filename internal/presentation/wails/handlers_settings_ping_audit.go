@@ -84,6 +84,15 @@ func (a *AppAPI) PingConnection(connID string) {
 	}
 }
 
+// RefreshPings starts an immediate full ping cycle for every connection. The
+// results never travel through this call's return: they arrive as the usual
+// PingUpdated events, so the handler only starts the cycle.
+func (a *AppAPI) RefreshPings() {
+	if a.pingMgr != nil {
+		a.pingMgr.RefreshAll(a.reqCtx())
+	}
+}
+
 // --- Audit Log ---
 
 // SearchAuditLog performs full-text search on audit entries.

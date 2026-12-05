@@ -135,6 +135,14 @@ func (pm *PingManager) PingSingle(ctx context.Context, connID, host string, port
 	}
 }
 
+// RefreshAll runs one full ping cycle immediately, for an explicit user
+// request. A cycle already running is skipped rather than queued: the
+// in-flight one answers the same question, and with fresher data than a
+// queued second pass would.
+func (pm *PingManager) RefreshAll(ctx context.Context) {
+	safego.GoNamed("ping.refresh", func() { pm.pingAll(ctx) })
+}
+
 // GetResults returns a snapshot of current ping results.
 func (pm *PingManager) GetResults() []PingResult {
 	pm.mu.RLock()

@@ -353,6 +353,8 @@ export interface AppGateway extends SyncGateway, TeamGateway {
 
   PingConnection(arg1: string): Promise<void>;
 
+  RefreshPings(): Promise<void>;
+
   PlanUpload(arg1: string, arg2: Array<string>, arg3: string): Promise<TransferPlanDTO>;
 
   PlanDownload(arg1: string, arg2: Array<string>, arg3: string): Promise<TransferPlanDTO>;

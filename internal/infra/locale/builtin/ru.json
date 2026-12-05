@@ -1040,6 +1040,7 @@
     "tree.action.newLocalTerminal": "Новый локальный терминал",
     "tree.action.newSubfolder": "Новая вложенная папка",
     "tree.action.openInWindow": "Открыть в отдельном окне",
+    "tree.action.refreshPings": "Повторить пинг всех хостов",
     "tree.delete.connection.title": "Удаление подключения",
     "tree.delete.connections.title": "Удаление нескольких подключений",
     "tree.delete.folder.title": "Удаление папки",

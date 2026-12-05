@@ -546,6 +546,10 @@ export function ProbeSyncServer(arg1) {
   return window['go']['main']['App']['ProbeSyncServer'](arg1);
 }
 
+export function RefreshPings() {
+  return window['go']['main']['App']['RefreshPings']();
+}
+
 export function RejectSyncHeld(arg1, arg2) {
   return window['go']['main']['App']['RejectSyncHeld'](arg1, arg2);
 }

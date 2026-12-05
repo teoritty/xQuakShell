@@ -275,6 +275,8 @@ export function PreviewSyncPluginOffer(arg1:string):Promise<wails.GitHubPluginPr
 
 export function ProbeSyncServer(arg1:string):Promise<wails.SyncServerProbeDTO>;
 
+export function RefreshPings():Promise<void>;
+
 export function RejectSyncHeld(arg1:string,arg2:string):Promise<void>;
 
 export function RelayPluginViewMessage(arg1:string,arg2:json.RawMessage):Promise<void>;
