@@ -1,6 +1,7 @@
 <script lang="ts">
   import RemoteTree from './RemoteTree.svelte';
   import ConnectionDetails from './ConnectionDetails.svelte';
+  import ConnectionDetailsPlaceholder from './connectionDetails/ConnectionDetailsPlaceholder.svelte';
   import ContributionHost from './ContributionHost.svelte';
   import DiscoveryNodeDetails from './DiscoveryNodeDetails.svelte';
   import VaultMoveDialog from './remoteTree/VaultMoveDialog.svelte';
@@ -103,6 +104,7 @@
       aria-orientation="horizontal"
     ></div>
     <ConnectionDetails />
+    <ConnectionDetailsPlaceholder />
     <DiscoveryNodeDetails />
     <ContributionHost />
   </div>
@@ -153,6 +155,16 @@
     min-height: 0;
   }
 
+  /* While the connection placeholder is the panel in the slot, the column splits half and half:
+     the tree already flexes at 1 1 0, and so does this block now, so the hint window is the app's
+     invitation at startup rather than a strip under the tree. The dragged ceiling is applied to
+     the block as well, otherwise a small dragged panel would leave the stretched block half
+     background. Older WebKitGTK ignores :has(), and the placeholder keeps its content-sizing. */
+  .sidebar-bottom:has(:global(.connection-placeholder)) {
+    flex: 1 1 0;
+    max-height: calc(var(--sidebar-bottom-max, 55vh) + 4px);
+  }
+
   .panel-resizer {
     height: 4px;
     background: var(--border-color);
@@ -163,12 +175,15 @@
 
   .panel-resizer:hover { background: var(--accent); }
 
-  /* Asks whether a panel actually rendered rather than repeating the three conditions that decide
-     it - three copies of that rule in a fourth component would drift, and the drifted one would
-     leave a handle that resizes nothing. On a WebKitGTK older than 2.40 :has() does not match and
-     the handle simply stays visible; it still drags a ceiling, so nothing breaks. */
+  /* Asks whether a panel actually rendered rather than restating the conditions that decide it -
+     a copy of that rule on the component side would drift, and the drifted copy would leave a
+     handle that resizes nothing. On a WebKitGTK older than 2.40 :has() does not match and the
+     handle simply stays visible; it still drags a ceiling, so nothing breaks. */
   .sidebar-bottom:not(
-      :has(:global(.connection-details), :global(.node-details), :global(.plugin-webview-panel))
+      :has(
+        :global(.connection-details), :global(.connection-placeholder),
+        :global(.node-details), :global(.plugin-webview-panel)
+      )
     )
     > .panel-resizer {
     display: none;

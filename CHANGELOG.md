@@ -50,6 +50,11 @@ to the main window before it proceeds. The session itself always stays in the ma
 detached window is a second process of the same application that never reads the vault — so closing
 one ends only the view. Any number of tabs can be out at once.
 
+**Connection panel open at startup.** The sidebar's Connection panel now shows from the first
+moment, empty state included: the connection glyph and a hint to pick a connection in the tree —
+or to create one, when the vault holds none. Selecting a row replaces it with the editor exactly as
+before; a selected discovery node still takes the slot.
+
 ## [1.5.0] — 2026-11-04
 
 ### Compatibility

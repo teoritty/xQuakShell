@@ -92,6 +92,7 @@
     "connection.placeholder.portShort": "порт",
     "connection.placeholder.tag": "название метки...",
     "connection.placeholder.username": "имя пользователя",
+    "connection.selectHint": "Выберите подключение в дереве.",
     "connection.tag.tooLong": "Не больше {count} символов",
     "connection.users.setDefault": "Сделать основным",
     "connection.vault.hint": "«Личное» видите только вы. Команда делит подключение со всеми участниками; ваши ключи и пароли остаются личными.",

@@ -92,6 +92,7 @@
     "connection.placeholder.portShort": "port",
     "connection.placeholder.tag": "tag name...",
     "connection.placeholder.username": "username",
+    "connection.selectHint": "Select a connection in the tree.",
     "connection.tag.tooLong": "Maximum {count} characters",
     "connection.users.setDefault": "Set as default",
     "connection.vault.hint": "Personal is yours alone. A team shares the connection with everyone in it; your keys and passwords stay personal.",
