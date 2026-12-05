@@ -1,6 +1,6 @@
 <script lang="ts">
   import { t } from '../../i18n/messages';
-  import { ChevronsDownUp, ChevronsUpDown, Download, FolderPlus, MonitorDot, RefreshCw, SquareTerminal } from 'lucide-svelte';
+  import { ChevronsDownUp, ChevronsUpDown, Download, FolderPlus, Loader2, MonitorDot, RefreshCw, SquareTerminal } from 'lucide-svelte';
   import { openLocalTerminal } from '../../actions/localTerminalActions';
   import { refreshPings } from '../../api/connections';
   import { pingResults, pingRunning } from '../../stores/appState';
@@ -29,6 +29,11 @@
 
   function handleRefreshPings() {
     if ($pingRunning) return;
+    // The spin starts at the click, not when the backend's bracket event lands:
+    // an automatic cycle can still be mid-flight, and the queued manual cycle's
+    // start event only fires once that queue is adopted. The wait is real from
+    // the click, so the feedback is real from the click too.
+    pingRunning.set(true);
     // Emptying the results puts every row back to its pre-result spinner, so the manual
     // cycle looks and behaves like the startup one; answers stream back in per host.
     pingResults.set(new Map());
@@ -63,10 +68,15 @@
   <button
     class="toolbar-btn"
     disabled={$pingRunning}
+    aria-busy={$pingRunning}
     on:click={handleRefreshPings}
-    title={$t('tree.action.refreshPings')}
+    title={$t($pingRunning ? 'tree.pinging' : 'tree.action.refreshPings')}
   >
-    <RefreshCw size={14} />
+    {#if $pingRunning}
+      <span class="ping-spin"><Loader2 size={14} /></span>
+    {:else}
+      <RefreshCw size={14} />
+    {/if}
   </button>
   <button class="toolbar-btn" on:click={onExpandAll} title={$t('tree.action.expandAll')}>
     <ChevronsUpDown size={14} />

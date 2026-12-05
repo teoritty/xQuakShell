@@ -60,8 +60,10 @@ The hint and the editor occupy the same height, so swapping them does not move t
 **Ping answers arrive one by one, and a re-ping button.** Latency dots no longer wait for the
 slowest host: each result is published the moment its dial answers, so at startup hosts light up
 as they reply. The connection toolbar gained a button that starts a fresh cycle immediately —
-rows return to their pending spinners and answers stream back per host — and it is disabled while
-any cycle is running.
+rows return to their pending spinners and answers stream back per host. While the cycle it started
+is running the button turns into the same spinner the rows use, and a click that lands while a
+cycle is already running is queued for that cycle's end instead of being dropped. Automatic
+ticker cycles leave the button alone: it reflects the user's own request, not background traffic.
 
 ## [1.5.0] — 2026-11-04
 

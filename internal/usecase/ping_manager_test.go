@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"reflect"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -248,31 +249,137 @@ func TestPingSingleUsesLimiter(t *testing.T) {
 	}
 }
 
-func TestPingAllPublishesCycleStartAndEnd(t *testing.T) {
+// The re-ping button gates on this bracket. Ticker cycles run back-to-back at
+// the default 5s interval, so announcing them left the button dark almost
+// always - the reported bug was "enabled for half a second, then stuck off".
+// Only a user-requested cycle may move it, and its bracket must be exactly
+// one start and one end.
+func TestManualCycleAnnouncesStartAndEnd(t *testing.T) {
 	pm := newTestPingManager(testConnections(2), 1, &recordingPinger{delay: 50 * time.Millisecond})
 
-	var mu sync.Mutex
+	events := make(chan bool, 8)
+	pm.cycleHandler = func(running bool) { events <- running }
+
+	pm.RefreshAll(context.Background())
+
 	var states []bool
+	for i := 0; i < 2; i++ {
+		select {
+		case s := <-events:
+			states = append(states, s)
+		case <-time.After(3 * time.Second):
+			t.Fatalf("cycle events = %v, want [true false]; a user-requested cycle must announce its start and its end", states)
+		}
+	}
+	select {
+	case extra := <-events:
+		t.Errorf("extra cycle event %v after the manual bracket closed; an idle manager must announce nothing more", extra)
+	case <-time.After(200 * time.Millisecond):
+	}
+	if !states[0] || states[1] {
+		t.Errorf("cycle events = %v, want [true false]", states)
+	}
+}
+
+// pingAll serves the ticker as well as the user; an automatic cycle must not
+// touch the button state at all, or the button re-disables itself moments
+// after the user's own cycle finished.
+func TestAutomaticCycleAnnouncesNothing(t *testing.T) {
+	pm := newTestPingManager(testConnections(2), 1, &recordingPinger{delay: 10 * time.Millisecond})
+
+	var mu sync.Mutex
+	var events []bool
 	pm.cycleHandler = func(running bool) {
 		mu.Lock()
-		states = append(states, running)
+		events = append(events, running)
 		mu.Unlock()
 	}
 
-	done := make(chan struct{})
-	go func() {
-		pm.pingAll(context.Background())
-		close(done)
-	}()
-	time.Sleep(10 * time.Millisecond)
 	pm.pingAll(context.Background())
-	<-done
 
 	mu.Lock()
 	defer mu.Unlock()
-	if len(states) != 2 || !states[0] || states[1] {
-		t.Fatalf("cycle states = %v, want [true false]; a cycle must announce its start and its end once, and a cycle skipped by single-flight must announce nothing", states)
+	if len(events) != 0 {
+		t.Errorf("automatic cycle events = %v, want none; only a user-requested cycle may move the re-ping button", events)
 	}
+}
+
+// A click during a running cycle used to be silently skipped - the console
+// logged "cycle skipped, previous still running" and the user's cleared rows
+// were never refilled. A manual request must instead be served at the cycle
+// boundary, and its bracket must stay balanced: every start closed by an end,
+// or the button sticks.
+func TestRefreshAllDuringRunningCycleIsQueuedNotDropped(t *testing.T) {
+	pinger := &recordingPinger{delay: 50 * time.Millisecond}
+	pm := newTestPingManager(testConnections(1), 1, pinger)
+
+	published := make(chan []PingResult, 8)
+	pm.handler = func(results []PingResult) { published <- results }
+	events := make(chan bool, 16)
+	pm.cycleHandler = func(running bool) { events <- running }
+
+	pm.RefreshAll(context.Background())
+	// Click again only once the first cycle is genuinely dialing.
+	started := time.After(2 * time.Second)
+	for atomic.LoadInt32(&pinger.pings) == 0 {
+		select {
+		case <-started:
+			t.Fatal("first cycle never started dialing")
+		case <-time.After(5 * time.Millisecond):
+		}
+	}
+	pm.RefreshAll(context.Background())
+
+	for i := 0; i < 2; i++ {
+		select {
+		case got := <-published:
+			if len(got) != 1 {
+				t.Fatalf("published %d results, want 1 per cycle", len(got))
+			}
+		case <-time.After(3 * time.Second):
+			t.Fatalf("only %d pings for 2 manual requests; a manual refresh must be queued, never dropped", atomic.LoadInt32(&pinger.pings))
+		}
+	}
+	if got := atomic.LoadInt32(&pinger.pings); got != 2 {
+		t.Errorf("pings = %d, want 2; each manual request must answer with one full cycle", got)
+	}
+
+	var states []bool
+	settled := false
+	for !settled {
+		select {
+		case s := <-events:
+			states = append(states, s)
+			if len(states) >= 4 && !s && countTrue(states) == countFalse(states) {
+				settled = true
+			}
+		case <-time.After(3 * time.Second):
+			t.Fatalf("cycle events = %v, want a balanced [true false true false]; an unbalanced bracket is the stuck button", states)
+		}
+	}
+	if want := []bool{true, false, true, false}; !reflect.DeepEqual(states, want) {
+		t.Errorf("cycle events = %v, want %v; two coalesced requests produce one queued cycle, each bracket balanced", states, want)
+	}
+}
+
+func countTrue(states []bool) int {
+	n := 0
+	for _, s := range states {
+		if s {
+			n++
+		}
+	}
+	return n
+}
+
+func countFalse(states []bool) int {
+	n := 0
+	for _, s := range states {
+		if !s {
+			n++
+		}
+	}
+	return n
 }
 
 func TestPingManagerRefreshAllRunsImmediateCycle(t *testing.T) {
