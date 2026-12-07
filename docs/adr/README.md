@@ -23,6 +23,7 @@ be treated as arbitrary and worked around.
 | [021](021-vault-recovery-key.md) | A Second Credential Opens the Vault — a wrapped vault key, one error for both credentials, a key shown once and never stored |
 | [022](022-agent-forwarding.md) | Agent Forwarding Signs With Vault Keys — two-sided consent, only logins, every signature confirmed with a verified destination |
 | [023](023-state-sync.md) | State Sync Through a Blind Server — ciphertext and signed heads only, password-derived bundle, asymmetric trust for synced settings |
+| [025](025-ai-operations-broker.md) | AI Operations — Two Doors, One Broker — injection assumed, policy enforced where the frontend cannot reach it, credentials never leave the core |
 
 ## Numbers below 007
 
