@@ -42,6 +42,12 @@ type AIExecResult struct {
 	Truncated bool
 }
 
+// AIExecOutputLimit is the hard bound on how many bytes of command output an exec tool collects:
+// the same 256 KiB the plugin frame already uses (ADR-025 §9). One number, declared next to the
+// result it bounds, because the chat door, the MCP door and every tool must cut at the same place
+// — a bound that differs per door is a bound injected instructions can shop for.
+const AIExecOutputLimit = 1 << 18
+
 // AIOpClass is the policy class of a tool: read tools run in every confirmation mode, write tools go
 // through the mode's check. Download counts as write, because it writes local state the harness
 // directs.

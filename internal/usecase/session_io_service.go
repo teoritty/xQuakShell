@@ -25,6 +25,7 @@ type SessionIOService struct {
 	sftpClientFactory domain.SFTPClientFactory
 	agentPolicies     AgentPolicyProvider
 	onDisconnected    func(sessionID string)
+	execSessions      execSessionOpener
 }
 
 type SessionIOServiceConfig struct {
@@ -38,7 +39,7 @@ type SessionIOServiceConfig struct {
 }
 
 func NewSessionIOService(cfg SessionIOServiceConfig) *SessionIOService {
-	return &SessionIOService{
+	s := &SessionIOService{
 		registry:          cfg.Registry,
 		vaultRepo:         cfg.VaultRepo,
 		ptyBridgeFactory:  cfg.PTYBridgeFactory,
@@ -46,6 +47,8 @@ func NewSessionIOService(cfg SessionIOServiceConfig) *SessionIOService {
 		agentPolicies:     cfg.AgentPolicies,
 		onDisconnected:    cfg.OnDisconnected,
 	}
+	s.execSessions = s.openExecSessionViaRegistry
+	return s
 }
 
 func (s *SessionIOService) GetSSHClient(sessionID string) (domain.SSHClient, error) {
@@ -245,6 +248,39 @@ func (s *SessionIOService) Exec(sessionID, cmd string) (string, error) {
 		return "", err
 	}
 	return strings.TrimSpace(string(out)), nil
+}
+
+// ExecContext runs cmd on the session under the caller's context and answers with its output, its
+// exit status, and whether the collected output hit maxOutput. Unlike Exec, a non-zero exit is a
+// result rather than an error: an agent asked to read a log needs the "No such file or directory"
+// that explains the failure, and a command it must not wait for is one its context can end
+// (ADR-025 §9). maxOutput is a hard bound on collected bytes, so a chatty or hostile command
+// cannot hand the model a gigabyte; a non-positive maxOutput means the standard bound rather than
+// "collect nothing", because a caller passing 0 has no way to notice the empty result it asked for.
+func (s *SessionIOService) ExecContext(ctx context.Context, sessionID, cmd string, maxOutput int) (domain.AIExecResult, error) {
+	if err := ctx.Err(); err != nil {
+		return domain.AIExecResult{}, err
+	}
+	if maxOutput <= 0 {
+		maxOutput = domain.AIExecOutputLimit
+	}
+	sess, err := s.execSessions(sessionID)
+	if err != nil {
+		return domain.AIExecResult{}, err
+	}
+	defer closeExecSession(sess)
+	stdout, err := sess.StdoutPipe()
+	if err != nil {
+		return domain.AIExecResult{}, fmt.Errorf("stdout pipe: %w", err)
+	}
+	stderr, err := sess.StderrPipe()
+	if err != nil {
+		return domain.AIExecResult{}, fmt.Errorf("stderr pipe: %w", err)
+	}
+	if err := sess.Start(cmd); err != nil {
+		return domain.AIExecResult{}, fmt.Errorf("start %q: %w", cmd, err)
+	}
+	return awaitExec(ctx, sess, stdout, stderr, maxOutput)
 }
 
 func (s *SessionIOService) RunServerAlive(entry *sessionEntry) {

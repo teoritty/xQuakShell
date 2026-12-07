@@ -53,6 +53,13 @@ func (m *SessionManager) Exec(sessionID, cmd string) (string, error) {
 	return m.io.Exec(sessionID, cmd)
 }
 
+// ExecContext runs a bounded command on the caller's deadline and reports its exit status, for the
+// AI broker rather than for a terminal. The facade only delegates; per ADR-009 the exec state
+// lives in the io component.
+func (m *SessionManager) ExecContext(ctx context.Context, sessionID, cmd string, maxOutput int) (domain.AIExecResult, error) {
+	return m.io.ExecContext(ctx, sessionID, cmd, maxOutput)
+}
+
 // runServerAlive sends periodic keepalive requests to detect connection loss.
 func (m *SessionManager) runServerAlive(entry *sessionEntry) {
 	m.io.RunServerAlive(entry)
