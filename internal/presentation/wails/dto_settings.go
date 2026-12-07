@@ -59,6 +59,21 @@ type AppSettingsDTO struct {
 	UpdateCheckOnStartup        bool   `json:"updateCheckOnStartup"`
 	AutoReconnect               bool   `json:"autoReconnect"`
 	PreserveTerminalContext     bool   `json:"preserveTerminalContext"`
+	AIEnabled                   bool   `json:"aiEnabled"`
+	AIDialect                   string `json:"aiDialect"`
+	AIConfirmationMode          string `json:"aiConfirmationMode"`
+	AIChatScope                 string `json:"aiChatScope"`
+	AIAllowNewConnections       bool   `json:"aiAllowNewConnections"`
+	AIMCPRootEnabled            bool   `json:"aiMcpRootEnabled"`
+	AIBaseURL                   string `json:"aiBaseUrl"`
+	AIModel                     string `json:"aiModel"`
+	AIGuardModel                string `json:"aiGuardModel"`
+	// What the dialog may learn about the endpoint key: that one is set, and a tail short enough to
+	// tell two keys apart. These are computed from the vault by AIKeyHint, and the key itself has no
+	// field here at all — AppSettings round-trips through this struct, so a credential field in it
+	// would be a credential sent back to the frontend.
+	AIKeySet  bool   `json:"aiKeySet"`
+	AIKeyHint string `json:"aiKeyHint"`
 }
 
 type PuTTYSessionDTO struct {
@@ -125,6 +140,17 @@ func AppSettingsToDTO(s domain.AppSettings) AppSettingsDTO {
 		UpdateCheckOnStartup:    s.Updates.StartupCheckEnabled(),
 		AutoReconnect:           s.Reconnect.AutoReconnectEnabled(),
 		PreserveTerminalContext: s.Reconnect.PreserveContextEnabled(),
+		AIEnabled:               s.AI.Enabled,
+		AIDialect:               s.AI.Dialect,
+		AIConfirmationMode:      s.AI.ConfirmationMode,
+		AIChatScope:             s.AI.ChatScope,
+		AIAllowNewConnections:   s.AI.AllowNewConnections,
+		AIMCPRootEnabled:        s.AI.MCPRootEnabled,
+		AIBaseURL:               s.AI.BaseURL,
+		AIModel:                 s.AI.Model,
+		AIGuardModel:            s.AI.GuardModel,
+		// AIKeySet and AIKeyHint are left zero here: AppSettings has no key to report, and a
+		// caller that wants them reads them from the vault through AIKeyHint.
 	}
 }
 
@@ -192,5 +218,36 @@ func DTOToAppSettings(dto AppSettingsDTO) domain.AppSettings {
 			AutoReconnect:   &dto.AutoReconnect,
 			PreserveContext: &dto.PreserveTerminalContext,
 		},
+		// Mapped so the round-trip is honest and the dialog sees its own values back. Saving
+		// through this shape does not change the section: SettingsService.SaveSettings carries the
+		// stored copy across, and only SaveAISettings writes it, because a weakening change there
+		// has to be paid for with the master password and this path has none.
+		AI: domain.AISettings{
+			Enabled:             dto.AIEnabled,
+			Dialect:             dto.AIDialect,
+			ConfirmationMode:    dto.AIConfirmationMode,
+			ChatScope:           dto.AIChatScope,
+			AllowNewConnections: dto.AIAllowNewConnections,
+			MCPRootEnabled:      dto.AIMCPRootEnabled,
+			BaseURL:             dto.AIBaseURL,
+			Model:               dto.AIModel,
+			GuardModel:          dto.AIGuardModel,
+		},
 	}
+}
+
+// AIKeyHint turns the stored endpoint key into the only facts about it the settings dialog is
+// allowed to show: whether one exists, and a tail that tells two of them apart.
+//
+// A key shorter than twelve characters gets no tail at all rather than its last four — for a key
+// that short, "the last four" is the whole secret, and a hint that distinguishes nothing is
+// cheaper than one that quotes a credential into a webview.
+func AIKeyHint(key []byte) (set bool, hint string) {
+	if len(key) == 0 {
+		return false, ""
+	}
+	if len(key) < 12 {
+		return true, "••••"
+	}
+	return true, "…" + string(key[len(key)-4:])
 }

@@ -15,7 +15,17 @@ func (a *AppAPI) GetSettings() (AppSettingsDTO, error) {
 	if err != nil {
 		return AppSettingsDTO{}, err
 	}
-	return AppSettingsToDTO(s), nil
+	dto := AppSettingsToDTO(s)
+	// The AI endpoint key is the one setting the dialog may learn about but never receive, so the
+	// hint is computed here, from the vault, and the bytes stay inside this process. A vault this
+	// call cannot read reports "no key", which is the safe direction: the field shows empty rather
+	// than asserting a credential nobody has confirmed is there.
+	if a.vaultRepo != nil && a.vaultRepo.IsUnlocked() {
+		if data, err := a.vaultRepo.GetData(); err == nil {
+			dto.AIKeySet, dto.AIKeyHint = AIKeyHint(data.AIKey)
+		}
+	}
+	return dto, nil
 }
 
 // SaveSettings persists application settings to the vault and applies them.

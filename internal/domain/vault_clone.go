@@ -4,6 +4,9 @@ import "maps"
 
 // CloneVaultData returns a deep copy of vault data suitable for snapshots.
 // Nil input returns nil.
+//
+// Credentials are copied byte-for-byte rather than shared. A snapshot is taken to be mutated and
+// compared, so a key aliasing the live vault would survive a lock of that vault.
 func CloneVaultData(in *VaultData) *VaultData {
 	if in == nil {
 		return nil
@@ -17,6 +20,7 @@ func CloneVaultData(in *VaultData) *VaultData {
 		KnownHosts:    cloneStrings(in.KnownHosts),
 		Passwords:     clonePasswords(in.Passwords),
 		PluginSecrets: clonePluginSecrets(in.PluginSecrets),
+		AIKey:         cloneBytes(in.AIKey),
 		PeerTrust:     clonePeerTrust(in.PeerTrust),
 		Settings:      CloneAppSettings(in.Settings),
 		Sync:          cloneVaultSync(in.Sync),
