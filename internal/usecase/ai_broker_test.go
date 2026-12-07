@@ -55,9 +55,9 @@ func (s *aiSpySessions) CloseSession(string) error {
 	return nil
 }
 
-// ExecContext and GetRemoteFS are part of the port the broker declares even though the read/write
-// tools that reach them arrive later: declaring a port the manager does not satisfy would be a
-// compile error here rather than a surprise at wiring time.
+// ExecContext and GetRemoteFS answer "no such session" here: the gate tests must never reach a live
+// session at all, so a broker that did reach one fails rather than quietly running against a fake that
+// was happy to oblige. The tool tests embed this spy and override both with scripted answers.
 func (s *aiSpySessions) ExecContext(context.Context, string, string, int) (domain.AIExecResult, error) {
 	s.hit("ExecContext")
 	return domain.AIExecResult{}, domain.ErrSessionNotFound

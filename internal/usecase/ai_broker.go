@@ -29,25 +29,40 @@ type aiAuditWriter interface {
 	RecordAIOp(ctx context.Context, op domain.AIOpAudit) error
 }
 
-// AIBrokerConfig wires the broker. A known-hosts port arrives together with the session-open tool,
-// because until that tool exists nothing here can dial anything, so no field pretends otherwise.
+// AIBrokerConfig wires the broker. There is no known-hosts field: nothing here can dial anything, so
+// no field pretends to be the thing that would. Transfers, Confirm and ConfirmUI are optional ports
+// rather than required dependencies because a broker that only lists targets is a complete object,
+// and a write tool that finds one of them missing refuses rather than running unconfirmed.
 type AIBrokerConfig struct {
-	Settings *SettingsService
-	Sessions sessionOps
-	Audit    aiAuditWriter
+	Settings  *SettingsService
+	Sessions  sessionOps
+	Audit     aiAuditWriter
+	Transfers transferOps
+	Confirm   *AIConfirmPrompts
+	ConfirmUI AIConfirmUI
 }
 
 // AIBroker is the one place AI operations are decided, for both doors: the in-app chat panel and an
 // external MCP harness. The doors stay thin because a second, weaker path to a session behind a
 // session id is the bypass this design exists to avoid.
 type AIBroker struct {
-	settings *SettingsService
-	sessions sessionOps
-	audit    aiAuditWriter
+	settings  *SettingsService
+	sessions  sessionOps
+	audit     aiAuditWriter
+	transfers transferOps
+	confirm   *AIConfirmPrompts
+	confirmUI AIConfirmUI
 }
 
 func NewAIBroker(cfg AIBrokerConfig) *AIBroker {
-	return &AIBroker{settings: cfg.Settings, sessions: cfg.Sessions, audit: cfg.Audit}
+	return &AIBroker{
+		settings:  cfg.Settings,
+		sessions:  cfg.Sessions,
+		audit:     cfg.Audit,
+		transfers: cfg.Transfers,
+		confirm:   cfg.Confirm,
+		confirmUI: cfg.ConfirmUI,
+	}
 }
 
 // enabledSettings is the gate every AI call runs before it looks at a target. It reads the settings

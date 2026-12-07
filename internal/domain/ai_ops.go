@@ -115,6 +115,11 @@ var ErrAIConfirmDenied = errors.New("the user declined this AI action")
 // confirmation is never consent.
 var ErrAIConfirmTimeout = errors.New("user confirmation timed out")
 
+// ErrNoAIPendingConfirm answers an answer that belongs to no open prompt: the request id is stale,
+// already answered, already expired, or arrived from a window that was not the one asked. It is one
+// error for all of those so an open request id cannot be probed through the difference.
+var ErrNoAIPendingConfirm = errors.New("no pending AI confirmation for that request")
+
 // ErrAIPathOutsideRoot refuses a local path escaping the root the asking door stands on. The jail is
 // enforced by the filesystem zone port that owns that root; this is the error that arrives when a
 // model names a path outside it.
