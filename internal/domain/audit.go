@@ -12,6 +12,10 @@ const (
 	AuditCategoryCommand = "command"
 	// AuditCategorySystem marks a program-behavior audit event (e.g. plugin security events).
 	AuditCategorySystem = "system"
+	// AuditCategoryAI marks one decision of the AI operations broker: which door asked, which tool,
+	// which target and what the confirmation policy said about it. It is a category of its own so an
+	// incident review can read the agent's actions apart from the human's typed commands, in one log.
+	AuditCategoryAI = "ai"
 )
 
 // AuditEntry represents a single logged terminal input event.
