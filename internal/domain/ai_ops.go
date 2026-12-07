@@ -1,0 +1,115 @@
+package domain
+
+import "errors"
+
+// AIDoor names which of the two entry points asked for an operation: the in-app chat panel, or an
+// external harness over MCP. It is an origin tag, not a privilege — the scoping rules and the audit
+// trail read it, and no authorization decision is made on the basis of which door asked, because a
+// door able to claim it were the other one would be the bypass.
+type AIDoor string
+
+const (
+	AIDoorChat AIDoor = "chat"
+	AIDoorMCP  AIDoor = "mcp"
+)
+
+// AIOrigin is who asked, and what local ground they stand on. LocalRoot is the only local directory
+// that door may read uploads from — the file manager's directory for a chat panel, the harness's
+// working directory for the MCP bridge — so the model is never handed a free local path.
+type AIOrigin struct {
+	Door      AIDoor
+	SessionID string
+	LocalRoot string
+}
+
+// AITarget is what an operation names rather than what it holds: an open session, or a connection an
+// open was allowed to start. Nothing credential-shaped is reachable through it, which is the whole
+// point — the model names a target and the core resolves the credentials when it dials.
+type AITarget struct {
+	SessionID      string
+	ConnectionID   string
+	ConnectionName string
+	Protocol       string
+	Open           bool
+}
+
+// AIExecResult carries a failing command's output as well as its exit code. A non-zero exit is the
+// ordinary case for an agent, not an error to be collapsed into an empty string, and Truncated says
+// so explicitly when the output was cut at the cap rather than ending on its own.
+type AIExecResult struct {
+	Output    string
+	ExitCode  int
+	Truncated bool
+}
+
+// AIOpClass is the policy class of a tool: read tools run in every confirmation mode, write tools go
+// through the mode's check. Download counts as write, because it writes local state the harness
+// directs.
+type AIOpClass string
+
+const (
+	AIOpRead  AIOpClass = "read"
+	AIOpWrite AIOpClass = "write"
+)
+
+// AIVerdict is how the policy check answered. Manual is not a decision but a hand-off: it sends the
+// action to the in-app dialog, and a guard model that cannot be reached or answers with something
+// unparseable produces it rather than a pass.
+type AIVerdict string
+
+const (
+	AIVerdictAllow  AIVerdict = "allow"
+	AIVerdictDeny   AIVerdict = "deny"
+	AIVerdictManual AIVerdict = "manual"
+)
+
+// AIOpAudit is one broker call as the audit log records it, refused calls included — a denial is the
+// entry worth reading afterwards. Detail carries a human-readable reason without secret material and
+// without command payloads; the argument digest an auditor can compare against lives with the writer,
+// not here.
+type AIOpAudit struct {
+	Origin       AIOrigin
+	Tool         string
+	Class        AIOpClass
+	SessionID    string
+	ConnectionID string
+	Verdict      AIVerdict
+	Denied       bool
+	Detail       string
+}
+
+// ErrAINotEnabled answers every AI call while the master switch is off. The wording is what the model
+// is allowed to relay to the user: a structural reason, no internals.
+var ErrAINotEnabled = errors.New("AI operations are disabled in settings")
+
+// ErrAIVaultLocked answers every AI call while the vault is locked. It is separate from
+// ErrAINotEnabled because the remedy differs: one is a setting, the other is unlocking.
+var ErrAIVaultLocked = errors.New("AI operations require an unlocked vault")
+
+// ErrAINewConnectionsDisabled refuses an open_session the setting does not allow. The default is off,
+// so this is the expected answer to an injected pivot toward a machine the user never opened.
+var ErrAINewConnectionsDisabled = errors.New("AI may not open new connections; enable it in settings")
+
+// ErrAIHostKeyUnknown refuses an AI-originated connect to a host whose key is not in known_hosts.
+// Auto-trust is never available, and an interactive host-key prompt with nobody at a keyboard is a
+// stall rather than a boundary, so the verification has to have happened in a normal session first.
+var ErrAIHostKeyUnknown = errors.New("host key is not known yet; connect once manually first")
+
+// ErrAITargetNotAllowed is the scope refusal: the session belongs to someone else's window, or to no
+// window this door is bound to. It answers the same way whatever the target was, so ids cannot be
+// probed through it.
+var ErrAITargetNotAllowed = errors.New("that target is outside the scope of this AI door")
+
+// ErrAIConfirmDenied means a user saw the action and refused it. It is kept apart from the timeout
+// because the two say different things to the person reading the audit log afterwards, and the model
+// relays a different reason.
+var ErrAIConfirmDenied = errors.New("the user declined this AI action")
+
+// ErrAIConfirmTimeout is a deny by absence: the user was not there to answer, and an unanswered
+// confirmation is never consent.
+var ErrAIConfirmTimeout = errors.New("user confirmation timed out")
+
+// ErrAIPathOutsideRoot refuses a local path escaping the root the asking door stands on. The jail is
+// enforced by the filesystem zone port that owns that root; this is the error that arrives when a
+// model names a path outside it.
+var ErrAIPathOutsideRoot = errors.New("path is outside the directory this AI door may reach")

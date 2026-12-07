@@ -21,6 +21,11 @@ import (
 var serverOwnedSettings = map[string]bool{
 	"Plugins": true,
 	"Embed":   true,
+	// The AI section has no DTO field yet, so a dialog save would drop it — and nothing can have
+	// written one, because the only writer of that section does not exist either. The entry is here
+	// to keep this guard honest while that is true; the other arm of the test fails the moment the
+	// DTO carries AI settings, which is what forces this line out when the AI tab lands.
+	"AI": true,
 }
 
 // fillNonZero gives every field in v a value distinguishable from its zero value, so "came back
