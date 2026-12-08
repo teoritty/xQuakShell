@@ -15,12 +15,19 @@
   import { secondsRemaining } from './reconnect/reconnectPolicy';
   import { connectionProtocols } from '../actions/protocolActions';
   import { hasFilePanel } from './filePanelCapability';
+  import AIPanel from './ai/AIPanel.svelte';
   import { Loader2, XCircle, Circle } from 'lucide-svelte';
 
   export let session: Session;
   export let active: boolean = false;
   /** When true, the tile has collapsed its file browser column. */
   export let filesCollapsed: boolean = false;
+  /**
+   * When true the right column carries the AI panel. The two are mutually exclusive by
+   * construction — the AI column is chosen first — and opening one never writes
+   * `filesCollapsed`, so closing the panel brings back exactly the file panes the user had.
+   */
+  export let aiOpen: boolean = false;
 
   // Rebuilt when the session changes, so the terminal is never wired to the previous tab's id.
   $: sessionIO = sessionTerminalIO(session.sessionId);
@@ -164,7 +171,17 @@
           <Terminal io={sessionIO} {active} />
         {/key}
       </div>
-      {#if filesVisible}
+      {#if aiOpen}
+      <div
+        class="split-handle-h"
+        on:mousedown={startHResize}
+        role="separator"
+        aria-orientation="vertical"
+      ></div>
+      <div class="ai-column" style="flex: {100 - splitRatio}">
+        <AIPanel sessionId={session.sessionId} localRoot={localPanePath} />
+      </div>
+      {:else if filesVisible}
       <div
         class="split-handle-h"
         on:mousedown={startHResize}
@@ -320,6 +337,15 @@
     display: flex;
     flex-direction: column;
     min-width: 180px;
+    min-height: 0;
+    overflow: hidden;
+    border-left: 1px solid var(--border-color);
+  }
+
+  .ai-column {
+    display: flex;
+    flex-direction: column;
+    min-width: 220px;
     min-height: 0;
     overflow: hidden;
     border-left: 1px solid var(--border-color);

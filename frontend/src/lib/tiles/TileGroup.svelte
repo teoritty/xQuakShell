@@ -25,7 +25,8 @@
   import { connectionProtocols } from '../../actions/protocolActions';
   import { hasFilePanel } from '../filePanelCapability';
   import { collapsedTileFilePanels, toggleTileFilePanel } from '../../stores/tileFilePanel';
-  import { Combine, PanelRightClose, PanelRightOpen } from 'lucide-svelte';
+  import { aiFeatureEnabled, refreshAIFeatureEnabled } from '../../actions/aiActions';
+  import { Combine, PanelRightClose, PanelRightOpen, Sparkles } from 'lucide-svelte';
 
   export let tile: TileGroup;
 
@@ -59,6 +60,25 @@
   // Only an SSH session has a file browser; a surface never does, so the toggle stays hidden for
   // one rather than showing a control that would open nothing.
   $: showFilesToggle = !!activeSession && hasFilePanel(activeSession, $connectionProtocols);
+
+  // Which tab in this tile has the AI panel open, by session id: a tile renders every one of its
+  // tabs, so the panel has to name the tab it was opened for. It is deliberately not the file
+  // panel's collapse flag — opening the assistant leaves `collapsedTileFilePanels` exactly as it was,
+  // and closing it brings the user's own file panes back.
+  let aiOpenFor = '';
+  // Read from the vault per session rather than cached once, so switching AI on in Settings lights
+  // the button without restarting the application.
+  let aiCheckedSessionId = '';
+  $: if (activeSession && activeSession.sessionId !== aiCheckedSessionId) {
+    aiCheckedSessionId = activeSession.sessionId;
+    void refreshAIFeatureEnabled();
+  }
+  $: showAIToggle = !!activeSession && $aiFeatureEnabled;
+
+  function toggleAIPanel() {
+    if (!activeSession) return;
+    aiOpenFor = aiOpenFor === activeSession.sessionId ? '' : activeSession.sessionId;
+  }
 
   function inRect(el: HTMLElement | undefined, x: number, y: number): boolean {
     if (!el) return false;
@@ -165,6 +185,16 @@
         {#if collapsed}<PanelRightOpen size={18} />{:else}<PanelRightClose size={18} />{/if}
       </button>
     {/if}
+    {#if showAIToggle}
+      <button
+        class="tile-action"
+        title={aiOpenFor === activeSession?.sessionId ? $t('ai.panel.hide') : $t('ai.panel.show')}
+        aria-pressed={aiOpenFor === activeSession?.sessionId}
+        on:click|stopPropagation={toggleAIPanel}
+      >
+        <Sparkles size={18} />
+      </button>
+    {/if}
     {#if mergeBar}
       <div class="merge-hint" aria-hidden="true">
         <Combine size={15} />
@@ -179,6 +209,7 @@
           session={tab.session}
           active={tile.activeTabId === tab.session.sessionId}
           filesCollapsed={collapsed}
+          aiOpen={aiOpenFor === tab.session.sessionId}
         />
       {:else if tab.kind === 'local'}
         <LocalTerminalView

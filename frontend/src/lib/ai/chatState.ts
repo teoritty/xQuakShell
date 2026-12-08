@@ -1,0 +1,146 @@
+// The transcript model behind the AI chat panel.
+//
+// The backend streams one step of its agent loop per event (start, toolStart, toolDone, answer,
+// done, error) and nothing else tells the panel where a turn stands, so the rendering has to be
+// derived from that stream alone. Keeping the derivation here - pure, no Svelte, no store - is what
+// lets the whole ordering story be tested without a webview.
+//
+// The kinds are the backend's closed set (internal/domain/ai_events.go). A kind this file does not
+// name is ignored rather than guessed at: a newer backend must not reorder or drop the steps an
+// older frontend already understands.
+
+/** One `ai:chat` event as it crosses the bridge (AIChatEventDTO in the presentation layer). */
+export interface AIChatEvent {
+  chatId: string;
+  kind: string;
+  tool?: string;
+  detail?: string;
+}
+
+export type AIRowKind = 'user' | 'tool' | 'answer' | 'error';
+
+/**
+ * What a tool row stands for right now. A row stays `running` until its own toolDone arrives, and a
+ * cancelled send leaves its last row running - the stream never claims the tool finished.
+ */
+export type AIToolStatus = 'running' | 'done' | 'declined' | 'failed';
+
+export interface AIRow {
+  /** Arrival order. Gaps are fine; the panel renders rows in array order. */
+  seq: number;
+  kind: AIRowKind;
+  /** Tool name for a tool row, empty for every other kind. */
+  tool: string;
+  /**
+   * The user's text, a tool's arguments while it runs, the bounded result summary once it does, or
+   * the assistant's prose. Never rewritten, never truncated further: the backend already bounded
+   * it, and full tool output comes from AIChatHistory instead.
+   */
+  detail: string;
+  status: AIToolStatus | '';
+}
+
+export interface AIChatState {
+  rows: AIRow[];
+  /** True between `start` and the `done` or `error` that ends it; drives the Stop button. */
+  turnRunning: boolean;
+}
+
+export function emptyAIChatState(): AIChatState {
+  return { rows: [], turnRunning: false };
+}
+
+/**
+ * One step of the transcript, and the whole state after it.
+ *
+ * Every branch returns a new state (or the identical one when the event changes nothing), because
+ * the caller holds this in a Svelte store and re-renders on object identity.
+ */
+export function applyAIEvent(state: AIChatState, ev: AIChatEvent): AIChatState {
+  const detail = ev.detail ?? '';
+  const tool = ev.tool ?? '';
+  switch (ev.kind) {
+    case 'start':
+      return { rows: [...state.rows, row(state.rows.length + 1, 'user', '', detail, '')], turnRunning: true };
+    case 'toolStart':
+      return {
+        rows: [...state.rows, row(state.rows.length + 1, 'tool', tool, detail, 'running')],
+        turnRunning: true,
+      };
+    case 'toolDone': {
+      const status = classifyToolResult(detail);
+      // The events carry no tool-call id, so name plus running state is the only pairing available
+      // - and the loop runs a batch in order, so the oldest open row of that name is the one this
+      // result answers. An event that matches nothing becomes its own row rather than a silent loss.
+      const open = state.rows.findIndex((r) => r.kind === 'tool' && r.tool === tool && r.status === 'running');
+      if (open < 0) {
+        return { rows: [...state.rows, row(state.rows.length + 1, 'tool', tool, detail, status)], turnRunning: state.turnRunning };
+      }
+      const rows = state.rows.slice();
+      rows[open] = { ...rows[open], detail, status };
+      return { rows, turnRunning: state.turnRunning };
+    }
+    case 'answer':
+      return { rows: [...state.rows, row(state.rows.length + 1, 'answer', '', detail, '')], turnRunning: state.turnRunning };
+    case 'done':
+      return state.turnRunning ? { rows: state.rows, turnRunning: false } : state;
+    case 'error':
+      return { rows: [...state.rows, row(state.rows.length + 1, 'error', '', detail, '')], turnRunning: false };
+    default:
+      return state;
+  }
+}
+
+function row(seq: number, kind: AIRowKind, tool: string, detail: string, status: AIToolStatus | ''): AIRow {
+  return { seq, kind, tool, detail, status };
+}
+
+/**
+ * The two sentences the backend writes when a person, not a bug, stopped the call
+ * (domain.ErrAIConfirmDenied and ErrAIConfirmTimeout). They are matched rather than reworded: the
+ * panel labels the line and shows the backend's own text inside it.
+ */
+const USER_REFUSALS = ['the user declined this AI action', 'user confirmation timed out'];
+
+/**
+ * Whether a tool result reports success. A refused or failed call comes back as `{"error": "..."}`,
+ * which is the only signal the stream carries - the audit row behind the call is not readable from
+ * the chat panel.
+ */
+export function classifyToolResult(detail: string): AIToolStatus {
+  let payload: unknown;
+  try {
+    payload = JSON.parse(detail);
+  } catch {
+    return 'done';
+  }
+  const failure =
+    payload && typeof payload === 'object' && !Array.isArray(payload)
+      ? (payload as { error?: unknown }).error
+      : undefined;
+  if (typeof failure !== 'string') return 'done';
+  return USER_REFUSALS.some((sentence) => failure.includes(sentence)) ? 'declined' : 'failed';
+}
+
+/** One entry of AIChatHistory(chatId) - the detached copy of the loop's own transcript. */
+export interface AIHistoryMessage {
+  role: string;
+  content: string;
+  toolName?: string;
+}
+
+/**
+ * The unbounded output of the tool row `seq` refers to.
+ *
+ * An event detail is capped at 240 runes so a 256 KiB command output cannot be pushed into a chat
+ * line; the full text lives only in the chat's history. The loop appends a history entry for every
+ * call it runs and emits one row per call, both in call order, so the nth tool row named X pairs
+ * with the nth history tool message named X.
+ */
+export function fullToolOutput(history: AIHistoryMessage[], rows: AIRow[], seq: number): string {
+  const target = rows.find((r) => r.seq === seq);
+  if (!target || target.kind !== 'tool') return '';
+  const nth = rows.filter((r) => r.kind === 'tool' && r.tool === target.tool && r.seq <= target.seq).length - 1;
+  const results = history.filter((m) => m.role === 'tool' && (m.toolName ?? '') === target.tool);
+  return results[nth]?.content ?? '';
+}

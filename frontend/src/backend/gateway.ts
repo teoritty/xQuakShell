@@ -95,6 +95,15 @@ export interface ExecutePlanDTO {
 // method proxied away and assert the wrapper degrades instead of throwing. Deleting a guard
 // turns one of those red, which is the correct outcome and the reason this comment names them.
 export interface AppGateway extends SyncGateway, TeamGateway {
+  // AI chat door: the send blocks for the whole agent turn and streams its steps as `ai:chat`.
+  AICancelChat(arg1: string): Promise<void>;
+
+  AIChatHistory(arg1: string): Promise<Array<wails.MessageDTO>>;
+
+  AIResolveConfirm(arg1: string, arg2: string, arg3: boolean): Promise<void>;
+
+  AISendMessage(arg1: string, arg2: string, arg3: string, arg4: string): Promise<void>;
+
   AddGitHubRepository(arg1: wails.AddGitHubRepositoryRequest): Promise<void>;
 
   CancelTransfer(arg1: string): Promise<void>;

@@ -39,6 +39,7 @@ import {
   type PassphrasePromptEvent,
 } from '../stores/passphrasePromptState';
 import { enqueueAgentConfirm, dropAgentConfirm, type AgentConfirmEvent } from '../stores/agentConfirmState';
+import { subscribeAIEvents } from './aiEvents';
 
 // SFTPReady is a one-shot broadcast emitted once per session right after the
 // remote filesystem is up. A FileTree component mounts only after its session
@@ -101,6 +102,11 @@ function subscribeTrustPrompts(rt: NonNullable<ReturnType<typeof getRuntime>>): 
     if (!data?.requestId) return;
     dropAgentConfirm(data.requestId);
   });
+
+  // An AI tool call waiting for approval is the same shape as the two above - one request id, one
+  // dialog, one withdrawal event whichever way the wait ended - and its chat steps ride the same
+  // pass, keyed by the chat id each one names.
+  subscribeAIEvents(rt);
 }
 
 /**

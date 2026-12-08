@@ -1,0 +1,63 @@
+// Source-scanning guards for the AI panel, in the spirit of architecture.test.ts and
+// discoveryMarkup.test.ts - two invariants that a reviewer cannot keep noticing by hand.
+//
+// First, and the reason this file exists: every string the panel prints - the model's answer, a
+// tool's arguments, a tool's output - arrives from outside the application. A model that repeats
+// markup it read from a remote file is still repeating markup. Interpolation escapes it; `{@html}`
+// would not, and there is no path in this feature where raw HTML is what we want to draw.
+//
+// Second, the right column of a session: exactly one of the file browser and the AI panel. The
+// panel is chosen before the file column, and opening it must never write `filesCollapsed` - that
+// flag is the user's own, and a panel that flipped it would leave them looking at a different
+// layout than the one they set after the assistant closed.
+import { readFileSync, readdirSync } from 'node:fs';
+import { dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+function assert(cond: boolean, msg: string): void {
+  if (!cond) throw new Error(msg);
+}
+
+const HERE = dirname(fileURLToPath(import.meta.url));
+const SRC = join(HERE, '..', '..');
+
+function stripComments(src: string): string {
+  let out = src;
+  let previous: string;
+  do {
+    previous = out;
+    out = out.replace(/<!--[\s\S]*?-->/g, '');
+  } while (out !== previous);
+  do {
+    previous = out;
+    out = out.replace(/\/\*[\s\S]*?\*\//g, '');
+  } while (out !== previous);
+  return out.replace(/(^|[^:])\/\/.*$/gm, '$1');
+}
+
+const panelFiles = readdirSync(HERE).filter((f) => f.endsWith('.svelte'));
+assert(panelFiles.length > 0, 'the AI panel components are where this guard expects them');
+
+for (const file of panelFiles) {
+  const src = stripComments(readFileSync(join(HERE, file), 'utf8'));
+  assert(!/\{@html\b/.test(src), `lib/ai/${file} renders markup with {@html}; model and tool text must only be interpolated`);
+}
+
+const sessionView = stripComments(readFileSync(join(SRC, 'lib', 'SessionView.svelte'), 'utf8'));
+const aiAt = sessionView.indexOf('{#if aiOpen}');
+const filesAt = sessionView.indexOf('{:else if filesVisible}');
+assert(aiAt >= 0, 'SessionView offers an AI column');
+assert(filesAt > aiAt, 'the file column is the alternative to the AI column, never beside it');
+assert(
+  !/filesCollapsed\s*(=[^=]|\+\+|--)/.test(sessionView),
+  'SessionView must never write filesCollapsed - the collapse flag belongs to the user'
+);
+
+const tileGroup = stripComments(readFileSync(join(SRC, 'lib', 'tiles', 'TileGroup.svelte'), 'utf8'));
+assert(/showAIToggle/.test(tileGroup), 'the tile header offers an AI button');
+assert(
+  /showAIToggle\s*=\s*!!activeSession\s*&&\s*\$aiFeatureEnabled/.test(tileGroup),
+  'the AI button renders only for a session and only while the feature is on in settings'
+);
+
+console.log('aiPanelMarkup.test.ts passed');
