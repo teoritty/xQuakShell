@@ -8,6 +8,7 @@ import {
   classifyToolResult,
   emptyAIChatState,
   fullToolOutput,
+  hasFullToolOutput,
   type AIChatEvent,
   type AIChatState,
   type AIRow,
@@ -151,6 +152,22 @@ assert.equal(fullToolOutput(history, rowsForFull, 1), 'first full output');
 assert.equal(fullToolOutput(history, rowsForFull, 3), 'second full output');
 assert.equal(fullToolOutput(history, rowsForFull, 2), 'upload full output');
 assert.equal(fullToolOutput([], rowsForFull, 1), '', 'no history means no full output, not a crash');
+
+// A panel that read the history while the first tool was open holds only a prefix of it: the
+// history grows with every turn, so a row for a tool that ran later is NOT covered by what is in
+// hand, and opening it has to trigger a fresh read. Deciding this by "have we read once already"
+// is what silently dies on the second row of the second turn.
+const prefix = history.slice(0, 3);
+assert.equal(hasFullToolOutput(prefix, rowsForFull, 1), true, 'the first exec row is covered by the prefix');
+assert.equal(hasFullToolOutput(prefix, rowsForFull, 2), true, 'the upload row is covered by the prefix');
+assert.equal(
+  hasFullToolOutput(prefix, rowsForFull, 3),
+  false,
+  'a tool that ran after the history was read is not covered by that read'
+);
+assert.equal(hasFullToolOutput(history, rowsForFull, 3), true, 'once re-read, the later row is covered');
+assert.equal(hasFullToolOutput([], rowsForFull, 1), false, 'an empty history covers nothing');
+assert.equal(hasFullToolOutput(history, [row({ seq: 1, kind: 'user', detail: 'x' })], 1), false, 'a non-tool row is never covered');
 assert.equal(fullToolOutput(history, rowsForFull, 4), '', 'a row that is not there has no output');
 assert.equal(fullToolOutput(history, [row({ seq: 1, kind: 'user', detail: 'x' })], 1), '', 'a non-tool row has no output');
 

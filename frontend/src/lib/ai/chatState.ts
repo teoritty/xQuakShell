@@ -137,6 +137,19 @@ export interface AIHistoryMessage {
  * call it runs and emits one row per call, both in call order, so the nth tool row named X pairs
  * with the nth history tool message named X.
  */
+/**
+ * Whether the history a panel already holds can answer for the row `seq` refers to.
+ *
+ * A chat's history only ever grows, and the pairing above is positional from the front, so a
+ * prefix that already contains the nth result cannot contain a wrong one — it either has the entry
+ * or it does not. That makes this the whole test for "do we need another read": a transcript that
+ * covers this row needs no round trip, and one that does not must never be answered from the
+ * capped event detail.
+ */
+export function hasFullToolOutput(history: AIHistoryMessage[], rows: AIRow[], seq: number): boolean {
+  return fullToolOutput(history, rows, seq) !== '';
+}
+
 export function fullToolOutput(history: AIHistoryMessage[], rows: AIRow[], seq: number): string {
   const target = rows.find((r) => r.seq === seq);
   if (!target || target.kind !== 'tool') return '';

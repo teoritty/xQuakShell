@@ -53,6 +53,20 @@ assert(
   'SessionView must never write filesCollapsed - the collapse flag belongs to the user'
 );
 
+// The full tool output outlives the first expansion of a panel only if the history is read again
+// when a row it cannot answer for is opened. A "read once per mount" guard is invisible in the UI -
+// the row just quietly falls back to the capped 240-rune summary - so the shape is pinned here.
+const panel = stripComments(readFileSync(join(HERE, 'AIPanel.svelte'), 'utf8'));
+const transcript = stripComments(readFileSync(join(HERE, 'ChatTranscript.svelte'), 'utf8'));
+assert(
+  /history\s*=\s*await\s+loadAIChatHistory\(chatId\)/.test(panel) && !/history\.length\s*[><=!]/.test(panel),
+  'AIPanel re-reads the history on every expansion instead of caching one read per mount'
+);
+assert(
+  /hasFullToolOutput\(history,\s*rows,\s*row\.seq\)/.test(transcript),
+  'ChatTranscript asks for a read per row, on whether that row is covered - not on whether anything was read before'
+);
+
 const tileGroup = stripComments(readFileSync(join(SRC, 'lib', 'tiles', 'TileGroup.svelte'), 'utf8'));
 assert(/showAIToggle/.test(tileGroup), 'the tile header offers an AI button');
 assert(

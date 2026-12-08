@@ -3,7 +3,7 @@
 <script lang="ts">
   import { afterUpdate, createEventDispatcher } from 'svelte';
   import { t } from '../../i18n/messages';
-  import { fullToolOutput, type AIRow, type AIHistoryMessage, type AIToolStatus } from './chatState';
+  import { fullToolOutput, hasFullToolOutput, type AIRow, type AIHistoryMessage, type AIToolStatus } from './chatState';
   import { ChevronRight, Loader2 } from 'lucide-svelte';
 
   export let rows: AIRow[] = [];
@@ -39,7 +39,11 @@
       return;
     }
     openSeq = row.seq;
-    if (history.length === 0) dispatch('expand');
+    // Ask for a fresh read whenever the history we hold cannot answer for THIS row. A chat's
+    // history grows between turns, so a transcript loaded for an earlier tool is a prefix of the
+    // one that covers a later one - and a prefix that already has the entry is never wrong, only a
+    // prefix that lacks it.
+    if (!hasFullToolOutput(history, rows, row.seq)) dispatch('expand');
   }
 
   function statusLabel(status: AIToolStatus | ''): string {

@@ -49,8 +49,10 @@
     await answerAIConfirm(sessionId, event.detail.requestId, event.detail.allow);
   }
 
+  // One bounded read per expansion. The history only grows, so a transcript read for an earlier
+  // turn is a prefix of the one that covers a later tool - and a tool row can only be opened once
+  // its own entry exists, which is why the child asks again rather than trusting what is in hand.
   async function onExpand() {
-    if (history.length > 0) return;
     history = await loadAIChatHistory(chatId);
   }
 
