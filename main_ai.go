@@ -54,6 +54,24 @@ func composeAI(api *presentation.AppAPI, knownHosts domain.KnownHostsRepository,
 		confirm,
 		usecase.NewAIAuditRecorder(auditLog),
 	)
+
+	// The MCP door shares the broker above rather than getting its own: the whole point of one
+	// broker for both doors is that scope, confirmation policy, path roots and audit are decided
+	// identically no matter which door the request entered through.
+	bridge := newAIBridge(api.SettingsService(), vaultDir)
+	bridge.door = usecase.NewAIMCP(usecase.AIMCPConfig{
+		Broker:   broker,
+		Settings: api.SettingsService(),
+		Token:    bridge.currentToken,
+		// The bridge binary and the application are released together (same tag, stamped into
+		// both at build time). Naming this version here is what lets a stale xqmcpbridge next
+		// to a fresh application fail at the pairing with a sentence instead of half-running.
+		AppVersion: presentation.AppVersion,
+	})
+	api.SetAIBridge(bridge)
+	// A no-op while the vault is locked - the settings cannot be read, and a pairing that cannot
+	// be confirmed is not started. The SaveAISettings path is what actually turns it on.
+	api.SyncAIBridge()
 }
 
 // aiKnownHosts answers the broker's one question - has this host's key been verified before - out

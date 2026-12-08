@@ -430,6 +430,10 @@ export interface AppGateway extends SyncGateway, TeamGateway {
 
   SaveAISettings(arg1: wails.AISettingsDTO, arg2: string): Promise<void>;
 
+  AIGetPairing(): Promise<wails.AIPairingDTO>;
+
+  AIRotatePairingToken(): Promise<void>;
+
   SaveConnection(arg1: wails.ConnectionDTO): Promise<wails.ConnectionDTO>;
 
   SaveFolder(arg1: wails.FolderDTO): Promise<wails.FolderDTO>;

@@ -5,13 +5,15 @@
   // shape of this flow - apply, refusal, inline password, retry or revert - is the plugin-trust
   // re-auth one two tabs down, and it stays deliberately the same shape: the backend decides which
   // write needs the password, and an inline password here is a courtesy, never a second gate.
+  import { onMount } from 'svelte';
   import SettingsSection from './SettingsSection.svelte';
   import { t } from '../../i18n/messages';
   import type { SettingsSearchViewState } from '../settingsSearch';
   import type { AIDraftFields, SettingsDraft } from './settingsDraft';
   import { aiDraftFields, aiSectionFromDraft, aiWeakensConfirmation } from './settingsDraft';
   import { getSettings } from '../../actions/settingsActions';
-  import { isAIReauthError, saveAISettings, setAIKey } from '../../api/settings';
+  import type { AIPairing } from '../../api/settings';
+  import { getPairing, isAIReauthError, rotatePairingToken, saveAISettings, setAIKey } from '../../api/settings';
 
   export let view: SettingsSearchViewState;
   export let draft: SettingsDraft;
@@ -41,6 +43,10 @@
       reauthFailed = false;
       masterPassword = '';
       window.dispatchEvent(new CustomEvent('app-settings-updated'));
+      // The backend starts or stops the listener inside the same save; re-read the pairing so
+      // this block shows what the application actually did with the setting, not what was asked.
+      if (draft.aiMcpRootEnabled) void refreshPairing();
+      else pairing = null;
     } catch (e) {
       // A refusal after a typed password means that something was wrong; the backend keeps a wrong
       // password and a locked vault identical on purpose, and so does this. Every other failure is
@@ -111,6 +117,47 @@
     const s = await getSettings();
     if (!s) return;
     draft = { ...draft, aiKeySet: s.aiKeySet ?? false, aiKeyHint: s.aiKeyHint ?? '' };
+  }
+
+  // --- local harness pairing ---
+  // The pairing state is read from the backend rather than derived from the draft: the endpoint
+  // file and token exist exactly while the saved settings say so, and the draft is what the user
+  // is still editing. The token is masked by default because this dialog stays open while other
+  // eyes are in the room; revealing is a deliberate click.
+  let pairing: AIPairing | null = null;
+  let tokenShown = false;
+  let snippetCopied = false;
+
+  async function refreshPairing() {
+    pairing = await getPairing();
+    snippetCopied = false;
+  }
+
+  onMount(() => {
+    if (draft.aiEnabled && draft.aiMcpRootEnabled) void refreshPairing();
+  });
+
+  async function rotateToken() {
+    busy = true;
+    try {
+      await rotatePairingToken();
+      await refreshPairing();
+    } catch {
+      // The wrapper has already reported it.
+    } finally {
+      busy = false;
+    }
+  }
+
+  async function copySnippet() {
+    if (!pairing?.snippet) return;
+    try {
+      await navigator.clipboard.writeText(pairing.snippet);
+      snippetCopied = true;
+    } catch {
+      // A denied clipboard leaves the <pre> selectable as the fallback path.
+      snippetCopied = false;
+    }
   }
 </script>
 
@@ -253,6 +300,40 @@
         {$t('settings.ai.pairing.enable')}
       </label>
       <p class="setting-hint">{$t('settings.ai.pairing.note')}</p>
+
+      {#if draft.aiMcpRootEnabled}
+        {#if pairing?.token}
+          <div class="pairing">
+            <div class="pairing-row">
+              <span class="key-label">{$t('settings.ai.pairing.token')}</span>
+              <code class="mono">{tokenShown ? pairing.token : '••••••••••••••••'}</code>
+            </div>
+            <div class="key-row">
+              <button type="button" class="btn-secondary" disabled={busy} on:click={() => (tokenShown = !tokenShown)}>
+                {$t(tokenShown ? 'settings.ai.pairing.token.hide' : 'settings.ai.pairing.token.show')}
+              </button>
+              <button type="button" class="btn-secondary" disabled={busy} on:click={rotateToken}>
+                {$t('settings.ai.pairing.rotate')}
+              </button>
+            </div>
+            <p class="setting-hint">{$t('settings.ai.pairing.rotate.hint')}</p>
+            <div class="pairing-row">
+              <span class="key-label">{$t('settings.ai.pairing.endpointFile')}</span>
+              <code class="mono path">{pairing.endpointFile}</code>
+            </div>
+            <span class="key-label">{$t('settings.ai.pairing.snippet')}</span>
+            <pre class="snippet">{pairing.snippet}</pre>
+            <div class="key-row">
+              <button type="button" class="btn-secondary" disabled={busy} on:click={copySnippet}>
+                {$t('settings.ai.pairing.snippet.copy')}
+              </button>
+              {#if snippetCopied}<span class="copied">{$t('settings.ai.pairing.snippet.copied')}</span>{/if}
+            </div>
+          </div>
+        {:else}
+          <p class="setting-hint">{$t('settings.ai.pairing.waiting')}</p>
+        {/if}
+      {/if}
     {/if}
   </div>
 </SettingsSection>
@@ -269,4 +350,10 @@
   .key-input { flex: 1; min-width: 200px; padding: 6px 8px; border-radius: 6px; border: 1px solid var(--border-color); background: transparent; color: inherit; }
   .btn-secondary { padding: 6px 10px; border-radius: 6px; border: 1px solid var(--border-color); background: transparent; color: inherit; cursor: pointer; font-size: 12px; }
   .btn-secondary:disabled { opacity: 0.5; cursor: default; }
+  .pairing { display: flex; flex-direction: column; gap: 6px; border: 1px solid var(--border-color); border-radius: 6px; padding: 10px; }
+  .pairing-row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+  .mono { font-family: monospace; font-size: 11px; user-select: all; }
+  .path { word-break: break-all; }
+  .snippet { margin: 0; padding: 8px; border-radius: 6px; border: 1px solid var(--border-color); font-family: monospace; font-size: 11px; white-space: pre-wrap; word-break: break-all; user-select: all; }
+  .copied { font-size: 11px; color: var(--text-secondary); align-self: center; }
 </style>

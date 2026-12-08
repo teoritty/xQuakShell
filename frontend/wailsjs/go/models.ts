@@ -1,5 +1,23 @@
 export namespace wails {
-	
+
+	export class AIPairingDTO {
+	    mcpRootEnabled: boolean;
+	    endpointFile: string;
+	    token: string;
+	    snippet: string;
+
+	    static createFrom(source: any = {}) {
+	        return new AIPairingDTO(source);
+	    }
+
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.mcpRootEnabled = source["mcpRootEnabled"];
+	        this.endpointFile = source["endpointFile"];
+	        this.token = source["token"];
+	        this.snippet = source["snippet"];
+	    }
+	}
 	export class AISettingsDTO {
 	    enabled: boolean;
 	    dialect: string;

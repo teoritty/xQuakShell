@@ -7,7 +7,11 @@ export function AICancelChat(arg1:string):Promise<void>;
 
 export function AIChatHistory(arg1:string):Promise<Array<wails.MessageDTO>>;
 
+export function AIGetPairing():Promise<wails.AIPairingDTO>;
+
 export function AIResolveConfirm(arg1:string,arg2:string,arg3:boolean):Promise<void>;
+
+export function AIRotatePairingToken():Promise<void>;
 
 export function AISendMessage(arg1:string,arg2:string,arg3:string,arg4:string):Promise<void>;
 

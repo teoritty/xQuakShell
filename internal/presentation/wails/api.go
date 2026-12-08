@@ -77,9 +77,10 @@ type AppAPI struct {
 	// the operations broker is built over the services this struct owns: it needs the session
 	// manager, the transfers, the settings and the audit log, and none of them can be handed to
 	// NewAppAPI before they are constructed inside it.
-	aiChat     *usecase.AIChatService
-	aiConfirm  *usecase.AIConfirmPrompts
-	aiAudit    *usecase.AIAuditRecorder
+	aiChat    *usecase.AIChatService
+	aiConfirm *usecase.AIConfirmPrompts
+	aiAudit   *usecase.AIAuditRecorder
+	aiBridge  usecase.AIBridgeController // the local-harness listener and its endpoint file
 }
 
 // NewAppAPI creates a new AppAPI with the given dependencies.
@@ -300,6 +301,13 @@ func (a *AppAPI) SetContext(ctx context.Context) {
 func (a *AppAPI) Shutdown() {
 	a.StopDebugLogWindow()
 	a.stopDetachedWindows()
+	// The MCP door takes its sessions and settings from the rest of this graph, so it has to be
+	// shut before them: a harness line landing after CloseAll would be answered by a broker
+	// reaching closed sessions, and the pairing would look alive in the seconds the window is
+	// already dying.
+	if a.aiBridge != nil {
+		a.aiBridge.Stop()
+	}
 	if a.pingMgr != nil {
 		a.pingMgr.Stop()
 	}

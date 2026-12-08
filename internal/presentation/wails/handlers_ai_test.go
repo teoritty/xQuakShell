@@ -114,9 +114,9 @@ func aiVaultWithAI() *aiOpenVault {
 // boundary: the refusals under test are produced by the broker's own gate, and a fake chat
 // service would assert the handler against a copy of itself.
 type aiHarness struct {
-	api      *AppAPI
-	vault    *aiOpenVault
-	audit    *aiCapturedAudit
+	api    *AppAPI
+	vault  *aiOpenVault
+	audit  *aiCapturedAudit
 	mu     sync.Mutex
 	events []emitEvent
 }
@@ -623,5 +623,115 @@ func TestSetAIKeyClearingIsRecordedAsAClear(t *testing.T) {
 	rows := h.audit.appended()
 	if len(rows) != 1 || !strings.Contains(rows[0].Input, "cleared") {
 		t.Errorf("the audit row must say the credential was cleared: %+v", rows)
+	}
+}
+
+// aiStubBridge stands in for the composition root's pairing controller, recording how often the
+// handlers reach it. The controller itself is a wiring object over sockets and files; what this
+// package owes a test is that the handlers route pairing calls to it, keep the audit row free of
+// the token, and resync the listener after the section that gates it was saved.
+type aiStubBridge struct {
+	rotations int
+	syncs     int
+	token     string
+}
+
+func (b *aiStubBridge) Pairing() usecase.AIMCPPairingInfo {
+	return usecase.AIMCPPairingInfo{EndpointFile: "/vault/ai/mcp-endpoint.json", Token: b.token, Snippet: `{"mcpServers":{}}`}
+}
+
+func (b *aiStubBridge) RotateToken() error {
+	b.rotations++
+	b.token = "rotated-pairing-secret"
+	return nil
+}
+
+func (b *aiStubBridge) SyncFromSettings() error {
+	b.syncs++
+	return nil
+}
+
+func (b *aiStubBridge) Stop() {}
+
+func TestAIRotatePairingTokenIsAuditedWithoutTheToken(t *testing.T) {
+	h := newAIHarness(t, aiVaultWithAI(), aiNoClient)
+	bridge := &aiStubBridge{token: "original-pairing-secret"}
+	h.api.aiBridge = bridge
+
+	if err := h.api.AIRotatePairingToken(); err != nil {
+		t.Fatalf("rotate failed: %v", err)
+	}
+	if bridge.rotations != 1 {
+		t.Errorf("rotations = %d, want the handler to reach the controller exactly once", bridge.rotations)
+	}
+	rows := h.audit.appended()
+	if len(rows) != 1 || !strings.Contains(rows[0].Input, "ai.pairing.rotate") {
+		t.Fatalf("the rotation must leave exactly one audit row: %+v", rows)
+	}
+	for _, row := range rows {
+		if strings.Contains(row.Input, "rotated-pairing-secret") || strings.Contains(row.Input, "original-pairing-secret") {
+			t.Errorf("the audit row quotes a pairing token: %q", row.Input)
+		}
+	}
+}
+
+func TestAIRotatePairingTokenAndAIGetPairingRefuseWithoutAWiredBridge(t *testing.T) {
+	h := newAIHarness(t, aiVaultWithAI(), aiNoClient)
+	if err := h.api.AIRotatePairingToken(); !errors.Is(err, errAIUnavailable) {
+		t.Errorf("rotate with no bridge = %v, want the unavailable sentence", err)
+	}
+	if _, err := h.api.AIGetPairing(); !errors.Is(err, errAIUnavailable) {
+		t.Errorf("get pairing with no bridge = %v, want the unavailable sentence", err)
+	}
+}
+
+// The pairing view is read from the settings and the controller, not from what the dialog last
+// sent: a stale dialog must not be able to make the block claim pairing is live when the saved
+// section says it is off.
+func TestAIGetPairingReflectsTheSavedSection(t *testing.T) {
+	h := newAIHarness(t, aiVaultWithAI(), aiNoClient)
+	bridge := &aiStubBridge{token: "a-pairing-token"}
+	h.api.aiBridge = bridge
+
+	dto, err := h.api.AIGetPairing()
+	if err != nil {
+		t.Fatalf("get pairing failed: %v", err)
+	}
+	if dto.McpRootEnabled {
+		t.Error("mcpRootEnabled must mirror the stored setting, which is off here")
+	}
+	if dto.Token != "a-pairing-token" || dto.EndpointFile == "" || dto.Snippet == "" {
+		t.Errorf("pairing view = %+v, want the controller's endpoint data passed through", dto)
+	}
+
+	vault := aiVaultWithAI()
+	vault.data.Settings.AI.MCPRootEnabled = true
+	h2 := newAIHarness(t, vault, aiNoClient)
+	h2.api.aiBridge = bridge
+	dto, err = h2.api.AIGetPairing()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !dto.McpRootEnabled {
+		t.Error("mcpRootEnabled must follow the stored setting once it is on")
+	}
+}
+
+// Saving the AI section is the moment the listener must follow it - not the dialog, not the
+// controller guessing from a different code path.
+func TestSaveAISettingsResyncsThePairingListener(t *testing.T) {
+	h := newAIHarness(t, aiVaultWithAI(), aiNoClient)
+	bridge := &aiStubBridge{}
+	h.api.aiBridge = bridge
+
+	saved := AISettingsDTO{
+		Enabled: true, Dialect: domain.AIDialectOpenAI, Model: "answer-model",
+		ConfirmationMode: domain.AIConfirmBypass,
+	}
+	if err := h.api.SaveAISettings(saved, ""); err != nil {
+		t.Fatalf("save failed: %v", err)
+	}
+	if bridge.syncs != 1 {
+		t.Errorf("bridge syncs = %d, want one after a successful AI settings save", bridge.syncs)
 	}
 }

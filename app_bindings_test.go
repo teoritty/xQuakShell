@@ -44,6 +44,8 @@ var notBound = map[string]string{
 	"Vault":                          "wiring: accessor for the composition root",
 	"Audit":                          "wiring: accessor for the composition root",
 	"SetAIServices":                  "wiring, main_ai.go",
+	"SetAIBridge":                    "wiring, main_ai.go",
+	"SyncAIBridge":                   "composition-root hook called after an AI settings save, never from JS",
 	"AIConfirmUI":                    "wiring: the broker's confirmation emitter, handed over in main_ai.go",
 
 	// Backend-initiated callbacks and lifecycle, never called from JS.

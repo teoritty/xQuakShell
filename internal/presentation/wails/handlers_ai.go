@@ -113,6 +113,11 @@ func (a *AppAPI) SaveAISettings(ai AISettingsDTO, masterPassword string) error {
 	if err != nil {
 		return aiSettingsUserError(err)
 	}
+	// The listener follows the section that was just saved: the loopback port and the endpoint
+	// file exist exactly while Enabled and MCPRootEnabled both hold. It runs after the audit row
+	// because the row is about the setting, and a failure to bind a port does not undo the
+	// setting the user made.
+	a.SyncAIBridge()
 	return nil
 }
 
@@ -237,6 +242,45 @@ func aiRelayableDetail(detail string) string {
 	// The real text belongs in the log, which is the one place it is useful.
 	slog.Warn("AI chat error event carried an unmapped failure", "detail", detail)
 	return errAIOperation.Error()
+}
+
+// AIGetPairing reports the local-harness pairing to the settings dialog. The settings read is not
+// decorative: the pairing block must say whether pairing is switched on, and it reads the same
+// setting the door enforces rather than a state the dialog kept from the last save.
+func (a *AppAPI) AIGetPairing() (AIPairingDTO, error) {
+	if a.aiBridge == nil || a.settingsSvc == nil {
+		return AIPairingDTO{}, errAIUnavailable
+	}
+	st, err := a.settingsSvc.GetSettings()
+	if err != nil {
+		return AIPairingDTO{}, aiSettingsUserError(err)
+	}
+	info := a.aiBridge.Pairing()
+	return AIPairingDTO{
+		McpRootEnabled: st.AI.MCPRootEnabled,
+		EndpointFile:   info.EndpointFile,
+		Token:          info.Token,
+		Snippet:        info.Snippet,
+	}, nil
+}
+
+// AIRotatePairingToken replaces the local-harness pairing token. Every snippet already pasted
+// into a harness stops working at that moment - that is the point of rotating - and the audit
+// row records the rotation without ever carrying a token, old or new.
+func (a *AppAPI) AIRotatePairingToken() error {
+	if a.aiBridge == nil {
+		return errAIUnavailable
+	}
+	if err := a.aiBridge.RotateToken(); err != nil {
+		slog.Warn("AI pairing token rotation failed", "err", err)
+		return errAIOperation
+	}
+	if a.aiAudit != nil {
+		ctx, cancel := aiAuditContext()
+		defer cancel()
+		a.aiAudit.RecordPairingRotate(ctx)
+	}
+	return nil
 }
 
 // AIConfirmUI is the frontend half of the AI confirmation dialog, handed to the broker by the

@@ -7,7 +7,10 @@ import (
 	// aiHashedHostField for why nothing here depends on SHA-1 being collision resistant.
 	"crypto/sha1"
 	"encoding/base64"
+	"encoding/json"
 	"errors"
+	"fmt"
+	"net"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -220,4 +223,98 @@ func TestComposeAIConnectsTheChatDoorToTheRealVault(t *testing.T) {
 		!strings.Contains(err.Error(), "API key") {
 		t.Fatalf("a configured AI without a key must report the missing key, got %v", err)
 	}
+}
+
+// The endpoint file exists exactly while the setting says pairing is on: it is the only thing a
+// harness reads, and one left behind after the user switched pairing off would be a bridge
+// dialing a port the application believes it closed. The test runs the real vault, the real
+// settings service and a real loopback bind, because every fake at those boundaries would prove
+// only that the fake agrees with itself.
+func TestAIBridgeEndpointFileFollowsThePairingSetting(t *testing.T) {
+	ctx := context.Background()
+	_, vaultRepo := composeAIRuntime(t)
+	if err := vaultRepo.Create(ctx, "a master passphrase"); err != nil {
+		t.Fatalf("create the vault: %v", err)
+	}
+	vaultDir := t.TempDir()
+	settings := usecase.NewSettingsService(vaultRepo, nil, nil)
+	bridge := newAIBridge(settings, vaultDir)
+	t.Cleanup(bridge.Stop)
+
+	// Off is the starting state: sync must not create the file, not even empty.
+	if err := bridge.SyncFromSettings(); err != nil {
+		t.Fatalf("sync with pairing off: %v", err)
+	}
+	if _, err := os.Stat(bridge.endpoint); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("the endpoint file exists with pairing off (%v); it must appear only when pairing is on", err)
+	}
+
+	on := domain.AISettings{
+		Enabled: true, MCPRootEnabled: true,
+		Dialect: domain.AIDialectOpenAI, Model: "answer-model", ConfirmationMode: domain.AIConfirmStrict,
+	}
+	if err := settings.SaveAISettings(ctx, on, ""); err != nil {
+		t.Fatalf("enable pairing in settings: %v", err)
+	}
+	if err := bridge.SyncFromSettings(); err != nil {
+		t.Fatalf("sync with pairing on: %v", err)
+	}
+	first := readEndpointFile(t, bridge.endpoint)
+	if first.Port <= 0 || first.Token == "" || first.TokenFile != bridge.endpoint {
+		t.Fatalf("endpoint file = %+v, want a dialable port, a token and its own path", first)
+	}
+	if conn, err := net.DialTimeout("tcp", fmt.Sprintf("127.0.0.1:%d", first.Port), 3*time.Second); err != nil {
+		t.Errorf("the recorded port %d does not answer: %v", first.Port, err)
+	} else {
+		conn.Close()
+	}
+	if info, err := os.Stat(bridge.endpoint); err == nil && runtime.GOOS != "windows" && info.Mode().Perm() != 0o600 {
+		t.Errorf("endpoint file mode = %o, want 0600 on a POSIX host", info.Mode().Perm())
+	}
+
+	// Rotation replaces the bytes on disk; the old snippet's token must not survive it.
+	if err := bridge.RotateToken(); err != nil {
+		t.Fatalf("rotate: %v", err)
+	}
+	if second := readEndpointFile(t, bridge.endpoint); second.Token == first.Token || second.Token == "" {
+		t.Errorf("after rotation the file still carries the old token (or none): %+v", second)
+	}
+
+	// Turning the section off removes the file and releases the port.
+	off := on
+	off.MCPRootEnabled = false
+	if err := settings.SaveAISettings(ctx, off, ""); err != nil {
+		t.Fatalf("disable pairing in settings: %v", err)
+	}
+	if err := bridge.SyncFromSettings(); err != nil {
+		t.Fatalf("sync after disabling: %v", err)
+	}
+	if _, err := os.Stat(bridge.endpoint); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("the endpoint file outlived the pairing setting: %v", err)
+	}
+	if conn, err := net.DialTimeout("tcp", fmt.Sprintf("127.0.0.1:%d", first.Port), 2*time.Second); err == nil {
+		conn.Close()
+		t.Errorf("port %d still answers after the setting went off", first.Port)
+	}
+}
+
+func readEndpointFile(t *testing.T, path string) struct {
+	Port      int    `json:"port"`
+	Token     string `json:"token"`
+	TokenFile string `json:"tokenFile"`
+} {
+	t.Helper()
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatalf("read the endpoint file: %v", err)
+	}
+	var ep struct {
+		Port      int    `json:"port"`
+		Token     string `json:"token"`
+		TokenFile string `json:"tokenFile"`
+	}
+	if err := json.Unmarshal(raw, &ep); err != nil {
+		t.Fatalf("endpoint file is not the promised shape: %v (%q)", err, raw)
+	}
+	return ep
 }

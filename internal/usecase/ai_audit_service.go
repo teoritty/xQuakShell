@@ -8,13 +8,14 @@ import (
 	"xquakshell/internal/domain"
 )
 
-// The two configuration changes the AI feature makes, named by the words the audit view filters
-// on. They live in the package that owns the write rather than at the call site because a row
-// whose name drifted from the action the user took is evidence that no longer describes the act
-// it records.
+// The configuration changes the AI feature makes, named by the words the audit view filters on.
+// They live in the package that owns the write rather than at the call site because a row whose
+// name drifted from the action the user took is evidence that no longer describes the act it
+// records.
 const (
-	AIEventSettingsSave = "ai.settings.save"
-	AIEventKeySet       = "ai.key.set"
+	AIEventSettingsSave  = "ai.settings.save"
+	AIEventKeySet        = "ai.key.set"
+	AIEventPairingRotate = "ai.pairing.rotate"
 )
 
 // AIAuditRecorder writes AI configuration changes into the log the human actions go to, so an
@@ -70,6 +71,22 @@ func (r *AIAuditRecorder) RecordKeySet(ctx context.Context, cleared bool) {
 		Input:    AIEventKeySet + " action=" + action,
 	}); err != nil {
 		slog.Warn("AI key audit write failed", "err", err)
+	}
+}
+
+// RecordPairingRotate appends one row about the local-harness pairing secret changing. Like the
+// endpoint key row it records the event and never the bytes: the audit view is exactly the place
+// from which a viewer could copy back the value that was just invalidated, and a rotation log row
+// that carries the old token would undo the rotation it reports.
+func (r *AIAuditRecorder) RecordPairingRotate(ctx context.Context) {
+	if r == nil || r.repo == nil {
+		return
+	}
+	if err := r.repo.Append(ctx, domain.AuditEntry{
+		Category: domain.AuditCategorySystem,
+		Input:    AIEventPairingRotate + " action=rotated",
+	}); err != nil {
+		slog.Warn("AI pairing audit write failed", "err", err)
 	}
 }
 

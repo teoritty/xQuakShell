@@ -233,6 +233,14 @@ func (a *App) SetAIKey(key string) error {
 	return a.api.SetAIKey(key)
 }
 
+func (a *App) AIGetPairing() (presentation.AIPairingDTO, error) {
+	return a.api.AIGetPairing()
+}
+
+func (a *App) AIRotatePairingToken() error {
+	return a.api.AIRotatePairingToken()
+}
+
 func (a *App) ResolvePeerTrust(sessionID, action, fingerprint string) error {
 	return a.api.ResolvePeerTrust(sessionID, action, fingerprint)
 }

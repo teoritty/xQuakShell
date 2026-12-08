@@ -28,10 +28,14 @@ type AIMessage struct {
 
 // AIToolDef advertises one broker tool to the model. SchemaJSON is the provider-neutral JSON schema
 // string; each dialect adapter reshapes it into whatever its wire format wants.
+//
+// The json tags exist for the MCP door: it marshals AIToolDefs() straight onto the wire so a
+// harness is offered exactly the tool list the chat door is offered. The dialect adapters read the
+// fields in Go and build their own wire shapes, so the tags cannot leak into a provider payload.
 type AIToolDef struct {
-	Name        string
-	Description string
-	SchemaJSON  string
+	Name        string `json:"name"`
+	Description string `json:"description"`
+	SchemaJSON  string `json:"schema"`
 }
 
 // AIToolCall is a tool the model asked for. ArgsJSON is carried as text rather than decoded here:

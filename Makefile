@@ -3,7 +3,7 @@
 
 .DEFAULT_GOAL := help
 
-.PHONY: help build dev clean rebuild portable install check gates test test-go test-frontend typecheck-frontend coverage mutate e2e-agent e2e-sync opaque-vectors lint sec gosec govulncheck budgets-update deps-linux require-wails
+.PHONY: help build bridge dev clean rebuild portable install check gates test test-go test-frontend typecheck-frontend coverage mutate e2e-agent e2e-sync opaque-vectors lint sec gosec govulncheck budgets-update deps-linux require-wails
 
 # ---------------------------------------------------------------------------
 # Host detection
@@ -68,7 +68,8 @@ BUILD_FLAGS := $(BUILD_TAGS) $(EXTRA_BUILD_FLAGS)
 
 help:
 	@echo xQuakShell make targets - host $(HOST_OS)/$(HOST_SHELL)
-	@echo build - full Wails build, frontend + Go to a binary
+	@echo build - full Wails build, frontend + Go to a binary, plus the MCP bridge
+	@echo bridge - build the MCP harness bridge into build/bin next to the app
 	@echo dev - run in dev mode with hot reload
 	@echo clean - remove build/ and frontend/dist, asks for confirmation
 	@echo rebuild - clean + build
@@ -104,7 +105,20 @@ endif
 # ---------------------------------------------------------------------------
 # Build
 # ---------------------------------------------------------------------------
-build: require-wails
+
+# The MCP harness bridge ships next to the application binary: the pairing snippet in Settings
+# names it there, and the release archives put it in the same folder. The output name must stay
+# in step with bridgeExeName in main_ai_bridge.go.
+ifeq ($(HOST_OS),windows)
+    BRIDGE_BIN := build/bin/xqmcpbridge.exe
+else
+    BRIDGE_BIN := build/bin/xqmcpbridge
+endif
+
+bridge:
+	go build $(BUILD_TAGS) -o $(BRIDGE_BIN) ./cmd/xqmcpbridge
+
+build: require-wails bridge
 	wails build $(BUILD_FLAGS)
 
 dev: require-wails

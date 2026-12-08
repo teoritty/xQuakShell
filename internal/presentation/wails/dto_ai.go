@@ -24,6 +24,20 @@ type AISettingsDTO struct {
 	GuardModel          string `json:"guardModel"`
 }
 
+// AIPairingDTO is the local-harness pairing block as the settings dialog shows it.
+//
+// Unlike the endpoint key, the pairing token does cross the bridge, and that is deliberate: the
+// block exists to hand the user a snippet to paste into a harness, and the token only reaches a
+// loopback port that exists only while the user switched it on - one click away from rotating it
+// if the paste went somewhere unwanted. The endpoint key authorizes a paid account across the
+// network and has no such on-screen delivery, which is why only that one stays out of a DTO.
+type AIPairingDTO struct {
+	McpRootEnabled bool   `json:"mcpRootEnabled"`
+	EndpointFile   string `json:"endpointFile"`
+	Token          string `json:"token"`
+	Snippet        string `json:"snippet"`
+}
+
 func DTOToAISettings(dto AISettingsDTO) domain.AISettings {
 	return domain.AISettings{
 		Enabled:             dto.Enabled,

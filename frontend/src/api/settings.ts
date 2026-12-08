@@ -199,6 +199,35 @@ export async function setAIKey(key: string): Promise<void> {
   return callBackendVoid('Set AI key', (app) => app.SetAIKey(key), { rethrow: true });
 }
 
+// The local-harness pairing as the backend currently has it. The pairing token does travel over
+// the bridge, unlike the endpoint key: the block's whole job is to hand the user a snippet to
+// paste into a harness, and the token only authorizes a loopback port that exists while pairing
+// is switched on. The backend's DTO comment carries the full ruling.
+export interface AIPairing {
+  mcpRootEnabled: boolean;
+  endpointFile: string;
+  token: string;
+  snippet: string;
+}
+
+// The vault-locked error is silenced like fetchSettings' is: the pairing block asks on mount,
+// and a locked vault at that moment is the startup state, not a failure to toast.
+export async function getPairing(): Promise<AIPairing | null> {
+  return callBackend(
+    'Get AI pairing',
+    null,
+    async (app) => {
+      if (!app.AIGetPairing) return null;
+      return (await app.AIGetPairing()) as AIPairing;
+    },
+    { silence: (msg) => msg.toLowerCase().includes('vault') },
+  );
+}
+
+export async function rotatePairingToken(): Promise<void> {
+  return callBackendVoid('Rotate AI pairing token', (app) => app.AIRotatePairingToken(), { rethrow: true });
+}
+
 export async function putSettings(settings: Partial<AppSettings>): Promise<void> {
   return callBackendVoid('Save settings', (app) => {
     const payload = {

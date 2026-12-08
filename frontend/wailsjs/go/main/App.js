@@ -10,8 +10,16 @@ export function AIChatHistory(arg1) {
   return window['go']['main']['App']['AIChatHistory'](arg1);
 }
 
+export function AIGetPairing() {
+  return window['go']['main']['App']['AIGetPairing']();
+}
+
 export function AIResolveConfirm(arg1, arg2, arg3) {
   return window['go']['main']['App']['AIResolveConfirm'](arg1, arg2, arg3);
+}
+
+export function AIRotatePairingToken() {
+  return window['go']['main']['App']['AIRotatePairingToken']();
 }
 
 export function AISendMessage(arg1, arg2, arg3, arg4) {

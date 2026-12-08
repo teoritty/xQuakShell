@@ -1,6 +1,10 @@
 package wails
 
-import "xquakshell/internal/usecase"
+import (
+	"log/slog"
+
+	"xquakshell/internal/usecase"
+)
 
 // The seam the composition root uses to build the AI feature on top of the services this package
 // already owns. The getters expose one collaborator each, mirroring Sessions and SettingsService,
@@ -36,4 +40,24 @@ func (a *AppAPI) SetAIServices(chat *usecase.AIChatService, confirm *usecase.AIC
 	a.aiChat = chat
 	a.aiConfirm = confirm
 	a.aiAudit = audit
+}
+
+// SetAIBridge wires the local-harness pairing controller. It is a port rather than a concrete
+// type because the implementation lives in the composition root: the listener is an infra
+// socket and the endpoint file is the root's own disk promise, while this package only asks for
+// the pairing view, the rotation and the start/stop following the saved settings.
+func (a *AppAPI) SetAIBridge(bridge usecase.AIBridgeController) {
+	a.aiBridge = bridge
+}
+
+// SyncAIBridge re-reads the AI section and starts or stops the harness listener to match. A
+// failure is logged and not surfaced: the setting itself was saved successfully, and the
+// settings dialog cannot do anything about a port that refused to bind.
+func (a *AppAPI) SyncAIBridge() {
+	if a.aiBridge == nil {
+		return
+	}
+	if err := a.aiBridge.SyncFromSettings(); err != nil {
+		slog.Warn("AI harness listener failed to follow the saved settings", "err", err)
+	}
 }
