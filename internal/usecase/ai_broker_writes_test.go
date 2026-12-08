@@ -96,26 +96,35 @@ func (tr *aiSpyTransfers) Download(_ context.Context, _ string, remotePath, loca
 // no root of its own has nothing legitimate to write into, and a test that passed an empty root would
 // be asserting behaviour the root check is going to refuse.
 type aiWriteHarness struct {
-	broker    *AIBroker
-	settings  *SettingsService
-	sessions  *aiWriteSessions
-	fs        *aiSpyRemoteFS
-	transfers *aiSpyTransfers
-	audit     *aiSpyAudit
-	ui        *aiSpyConfirmUI
-	confirm   *AIConfirmPrompts
-	root      string
+	broker      *AIBroker
+	settings    *SettingsService
+	sessions    *aiWriteSessions
+	fs          *aiSpyRemoteFS
+	transfers   *aiSpyTransfers
+	audit       *aiSpyAudit
+	ui          *aiSpyConfirmUI
+	confirm     *AIConfirmPrompts
+	hosts       *aiSpyKnownHosts
+	connections *aiSpyConnections
+	staging     *aiSpyStaging
+	vault       *aiTestVault
+	root        string
+	dataDir     string
 }
 
 func newAIWriteHarness(t *testing.T, mode string) *aiWriteHarness {
 	t.Helper()
 	h := &aiWriteHarness{
-		fs:        &aiSpyRemoteFS{nodes: []domain.RemoteNode{{Path: "/srv/app.log", Name: "app.log"}}},
-		transfers: &aiSpyTransfers{},
-		audit:     &aiSpyAudit{},
-		ui:        &aiSpyConfirmUI{},
-		confirm:   &AIConfirmPrompts{Timeout: 5 * time.Second},
-		root:      t.TempDir(),
+		fs:          &aiSpyRemoteFS{nodes: []domain.RemoteNode{{Path: "/srv/app.log", Name: "app.log"}}},
+		transfers:   &aiSpyTransfers{},
+		audit:       &aiSpyAudit{},
+		ui:          &aiSpyConfirmUI{},
+		confirm:     &AIConfirmPrompts{Timeout: 5 * time.Second},
+		hosts:       &aiSpyKnownHosts{known: map[string]bool{"db.example.com:22": true}},
+		connections: &aiSpyConnections{conns: map[string]*domain.Connection{"c-9": openableConnection()}},
+		staging:     &aiSpyStaging{},
+		root:        t.TempDir(),
+		dataDir:     t.TempDir(),
 	}
 	h.sessions = &aiWriteSessions{
 		aiSpySessions: newAISpySessions(domain.ConnectionSession{
@@ -123,9 +132,12 @@ func newAIWriteHarness(t *testing.T, mode string) *aiWriteHarness {
 		}),
 		fs: h.fs,
 	}
-	h.settings = NewSettingsService(newAITestVault(domain.AISettings{
-		Enabled: true, ConfirmationMode: mode, ChatScope: domain.AIChatScopeAll,
-	}), nil, nil)
+	// The MCP root is on here because the harness is the wired state: a test that wants it off says so
+	// itself, and a test that wants the root check to bite has a root to bite against.
+	h.vault = newAITestVault(domain.AISettings{
+		Enabled: true, ConfirmationMode: mode, ChatScope: domain.AIChatScopeAll, MCPRootEnabled: true,
+	})
+	h.settings = NewSettingsService(h.vault, nil, nil)
 	h.broker = h.build(h.confirm, h.ui)
 	return h
 }
@@ -135,12 +147,16 @@ func newAIWriteHarness(t *testing.T, mode string) *aiWriteHarness {
 // have to refuse rather than run unconfirmed.
 func (h *aiWriteHarness) build(confirm *AIConfirmPrompts, ui AIConfirmUI) *AIBroker {
 	return NewAIBroker(AIBrokerConfig{
-		Settings:  h.settings,
-		Sessions:  h.sessions,
-		Audit:     h.audit,
-		Transfers: h.transfers,
-		Confirm:   confirm,
-		ConfirmUI: ui,
+		Settings:    h.settings,
+		Sessions:    h.sessions,
+		Audit:       h.audit,
+		Transfers:   h.transfers,
+		Confirm:     confirm,
+		ConfirmUI:   ui,
+		KnownHosts:  h.hosts,
+		Connections: h.connections,
+		Staging:     h.staging,
+		DataDir:     h.dataDir,
 	})
 }
 
@@ -425,8 +441,11 @@ func TestUploadGoesThroughTheTransferServiceAfterConfirmation(t *testing.T) {
 	if h.transfers.uploadCalls != 1 {
 		t.Fatalf("upload ran %d times, want once", h.transfers.uploadCalls)
 	}
-	if h.transfers.uploadSession != "s-1" || h.transfers.uploadLocal != local || h.transfers.uploadRemote != "/srv/notes.txt" {
-		t.Errorf("upload ran session %q local %q remote %q, want the paths the tool named",
+	// The local path is the one the tool named, in the spelling the root check resolved it to: the
+	// audit row and the dialog describe the file that was actually sent, not one spelling of it.
+	wantLocal := filepath.Join(canonicalRoot(t, h.root), "notes.txt")
+	if h.transfers.uploadSession != "s-1" || h.transfers.uploadLocal != wantLocal || h.transfers.uploadRemote != "/srv/notes.txt" {
+		t.Errorf("upload ran session %q local %q remote %q, want the resolved local path and the remote path the tool named",
 			h.transfers.uploadSession, h.transfers.uploadLocal, h.transfers.uploadRemote)
 	}
 	if shown, _ := h.ui.counts(); shown != 1 {

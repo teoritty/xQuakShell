@@ -29,39 +29,57 @@ type aiAuditWriter interface {
 	RecordAIOp(ctx context.Context, op domain.AIOpAudit) error
 }
 
-// AIBrokerConfig wires the broker. There is no known-hosts field: nothing here can dial anything, so
-// no field pretends to be the thing that would. Transfers, Confirm and ConfirmUI are optional ports
-// rather than required dependencies because a broker that only lists targets is a complete object,
-// and a write tool that finds one of them missing refuses rather than running unconfirmed.
+// AIBrokerConfig wires the broker. Transfers, Confirm, ConfirmUI, KnownHosts, Connections, Staging and
+// DataDir are optional ports rather than required dependencies because a broker that only lists targets
+// is a complete object, and a tool that finds the one it needs missing refuses rather than running
+// unverified: an unwired KnownHosts is the case that matters, because failing open there is auto-trust
+// reached through a missing wire instead of through a setting.
+//
+// KnownHosts answers whether a host key has already been verified, so that an AI-originated connect is
+// never the first thing that sees a key. Connections is the read of one saved connection's address -
+// *VaultService satisfies it - and DataDir with Staging is where the download staging tree lives; the
+// mode of that tree is the adapter's promise, not this package's.
 type AIBrokerConfig struct {
-	Settings  *SettingsService
-	Sessions  sessionOps
-	Audit     aiAuditWriter
-	Transfers transferOps
-	Confirm   *AIConfirmPrompts
-	ConfirmUI AIConfirmUI
+	Settings    *SettingsService
+	Sessions    sessionOps
+	Audit       aiAuditWriter
+	Transfers   transferOps
+	Confirm     *AIConfirmPrompts
+	ConfirmUI   AIConfirmUI
+	KnownHosts  knownHostKeys
+	Connections aiConnectionReader
+	Staging     aiStagingStore
+	DataDir     string
 }
 
 // AIBroker is the one place AI operations are decided, for both doors: the in-app chat panel and an
 // external MCP harness. The doors stay thin because a second, weaker path to a session behind a
 // session id is the bypass this design exists to avoid.
 type AIBroker struct {
-	settings  *SettingsService
-	sessions  sessionOps
-	audit     aiAuditWriter
-	transfers transferOps
-	confirm   *AIConfirmPrompts
-	confirmUI AIConfirmUI
+	settings    *SettingsService
+	sessions    sessionOps
+	audit       aiAuditWriter
+	transfers   transferOps
+	confirm     *AIConfirmPrompts
+	confirmUI   AIConfirmUI
+	knownHosts  knownHostKeys
+	connections aiConnectionReader
+	staging     aiStagingStore
+	dataDir     string
 }
 
 func NewAIBroker(cfg AIBrokerConfig) *AIBroker {
 	return &AIBroker{
-		settings:  cfg.Settings,
-		sessions:  cfg.Sessions,
-		audit:     cfg.Audit,
-		transfers: cfg.Transfers,
-		confirm:   cfg.Confirm,
-		confirmUI: cfg.ConfirmUI,
+		settings:    cfg.Settings,
+		sessions:    cfg.Sessions,
+		audit:       cfg.Audit,
+		transfers:   cfg.Transfers,
+		confirm:     cfg.Confirm,
+		confirmUI:   cfg.ConfirmUI,
+		knownHosts:  cfg.KnownHosts,
+		connections: cfg.Connections,
+		staging:     cfg.Staging,
+		dataDir:     cfg.DataDir,
 	}
 }
 

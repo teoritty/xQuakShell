@@ -53,6 +53,10 @@ type aiToolCall struct {
 	sessionID string
 	tool      string
 	argsText  string
+	// targetLabel names the target in the dialog when the call has no session to look one up from.
+	// open_session is that call: the tab it is about does not exist yet, so the only name worth
+	// showing the user is the saved connection's.
+	targetLabel string
 }
 
 // refuse writes the row for a call that never reached its service and returns the reason to the
@@ -86,8 +90,15 @@ func (b *AIBroker) authorize(ctx context.Context, call aiToolCall, cls domain.AI
 		op.Verdict = domain.AIVerdictDeny
 		return op, b.refuse(op, "AI is not available", err)
 	}
+	return b.confirmStep(ctx, call, op, ai)
+}
 
-	verdict := aiPolicyFor(ai.ConfirmationMode, cls)
+// confirmStep applies the class policy for the user's confirmation mode and, when the policy puts the
+// call in front of a human, waits for that answer. authorize and the local tools share it so that the
+// fail-closed rules - a dialog that is not wired, a dialog nobody answered - exist once, where a reader
+// can see that no tool has a path around them.
+func (b *AIBroker) confirmStep(ctx context.Context, call aiToolCall, op domain.AIOpAudit, ai domain.AISettings) (domain.AIOpAudit, error) {
+	verdict := aiPolicyFor(ai.ConfirmationMode, op.Class)
 	op.Verdict = verdict
 	if verdict != domain.AIVerdictManual {
 		return op, nil
@@ -96,11 +107,15 @@ func (b *AIBroker) authorize(ctx context.Context, call aiToolCall, cls domain.AI
 		return op, b.refuse(op, "no confirmation dialog is wired", errAIConfirmUnwired)
 	}
 
+	label := call.targetLabel
+	if label == "" {
+		label = b.sessionLabel(call.sessionID)
+	}
 	allow, err := b.confirm.Ask(ctx, AIConfirmQuestion{
 		Origin:      call.origin.Door,
 		Tool:        call.tool,
 		ArgsText:    call.argsText,
-		TargetLabel: b.sessionLabel(call.sessionID),
+		TargetLabel: label,
 		SessionID:   call.sessionID,
 	}, b.confirmUI)
 	if allow {
@@ -128,24 +143,6 @@ func (b *AIBroker) sessionLabel(sessionID string) string {
 		return sess.ConnectionName
 	}
 	return sessionID
-}
-
-// requireLocalRoot refuses a local-path tool for a door that stands on no local directory. A chat
-// panel with no file pane open and an MCP bridge with its root setting off both get here, and in both
-// cases there is no directory the user ever agreed to let the model reach: substituting one (the
-// working directory, or the destination's parent) would write somewhere no consent covers.
-func (b *AIBroker) requireLocalRoot(o domain.AIOrigin, tool, sessionID string) error {
-	if o.LocalRoot != "" {
-		return nil
-	}
-	op := domain.AIOpAudit{
-		Origin:    o,
-		Tool:      tool,
-		Class:     domain.AIOpWrite,
-		SessionID: sessionID,
-		Verdict:   domain.AIVerdictDeny,
-	}
-	return b.refuse(op, "this door has no local directory", domain.ErrAIPathOutsideRoot)
 }
 
 // Exec runs one command on an open session and reports what it produced.
@@ -211,18 +208,26 @@ func (b *AIBroker) RemoteRead(ctx context.Context, o domain.AIOrigin, sessionID,
 // pane uses, so the concurrency limits, the cancel registry and the progress events are the ones the
 // user can already see and stop. The progress callback is nil: no AI tool reports progress of its own
 // in this build, and the transfer service treats a nil callback as "no listener".
+//
+// The local path is measured against the door's root before the dialog and before the transfer, and the
+// transfer runs on the path that check resolved, so the row, the dialog and the bytes agree.
 func (b *AIBroker) Upload(ctx context.Context, o domain.AIOrigin, sessionID, localPath, remotePath string) error {
-	if err := b.requireLocalRoot(o, aiToolUpload, sessionID); err != nil {
+	call := aiToolCall{origin: o, sessionID: sessionID, tool: aiToolUpload, argsText: localPath + " -> " + remotePath}
+	op, ai, err := b.localGate(call)
+	if err != nil {
 		return err
 	}
-	op, err := b.authorize(ctx, aiToolCall{origin: o, sessionID: sessionID, tool: aiToolUpload, argsText: localPath + " -> " + remotePath}, domain.AIOpWrite)
+	local, err := checkLocalRoot(doorLocalRoot(o, ai), localPath)
 	if err != nil {
+		return b.refuse(op, "the local path leaves the directory this door stands on", err)
+	}
+	if op, err = b.confirmStep(ctx, call, op, ai); err != nil {
 		return err
 	}
 	if b.transfers == nil {
 		return b.refuse(op, "file transfer is not wired", errAITransfersUnwired)
 	}
-	transferErr := b.transfers.Upload(ctx, sessionID, localPath, remotePath, nil)
+	transferErr := b.transfers.Upload(ctx, sessionID, local, remotePath, nil)
 	b.recordAudit(op)
 	if transferErr != nil {
 		return fmt.Errorf("upload local file: %w", transferErr)
@@ -230,27 +235,45 @@ func (b *AIBroker) Upload(ctx context.Context, o domain.AIOrigin, sessionID, loc
 	return nil
 }
 
-// Download copies a remote file into the local directory of the door that asked, and returns the path
-// it wrote to so a later turn can read the file back. The destination is never the model's to choose:
-// a model that picked its own local path would not need this tool, and the directory it picked is the
-// one no user ever agreed to.
+// Download copies a remote file into the staging directory of the session that asked and returns the
+// path it wrote to, so a later turn can read the file back. The destination is nobody's choice but the
+// broker's: not the path the model named, and not the directory the door stands on either - a download
+// is app-owned state an agent produced, and one directory per session keeps it out of another
+// connection's tools. The directory is created by the store that owns the data directory, at
+// owner-only permissions, and only after the user agreed: a refusal leaves no directory behind.
 func (b *AIBroker) Download(ctx context.Context, o domain.AIOrigin, sessionID, remotePath string) (string, error) {
-	if err := b.requireLocalRoot(o, aiToolDownload, sessionID); err != nil {
+	call := aiToolCall{origin: o, sessionID: sessionID, tool: aiToolDownload, argsText: remotePath}
+	op, ai, err := b.localGate(call)
+	if err != nil {
 		return "", err
 	}
-	op, err := b.authorize(ctx, aiToolCall{origin: o, sessionID: sessionID, tool: aiToolDownload, argsText: remotePath}, domain.AIOpWrite)
+	dir, err := b.stagingDirFor(sessionID)
 	if err != nil {
+		// Two different refusals, kept apart because an investigation reads the row: a build with no
+		// data directory wired is a bug, a target id that would leave the staging root is an attempt.
+		detail := "this target cannot be given a staging directory"
+		if errors.Is(err, errAIStagingUnwired) {
+			detail = "the AI staging directory is not wired"
+		}
+		return "", b.refuse(op, detail, err)
+	}
+	if op, err = b.confirmStep(ctx, call, op, ai); err != nil {
 		return "", err
 	}
 	if b.transfers == nil {
 		return "", b.refuse(op, "file transfer is not wired", errAITransfersUnwired)
 	}
-	transferErr := b.transfers.Download(ctx, sessionID, remotePath, o.LocalRoot, nil)
+	mkdirErr := b.staging.CreateStagingDir(dir)
+	if mkdirErr != nil {
+		b.recordAudit(op)
+		return "", fmt.Errorf("create the AI staging directory: %w", mkdirErr)
+	}
+	transferErr := b.transfers.Download(ctx, sessionID, remotePath, dir, nil)
 	b.recordAudit(op)
 	if transferErr != nil {
 		return "", fmt.Errorf("download remote file: %w", transferErr)
 	}
-	return filepath.Join(o.LocalRoot, filepath.Base(remotePath)), nil
+	return filepath.Join(dir, filepath.Base(remotePath)), nil
 }
 
 // remoteFS resolves the file channel of a live session. The cause is wrapped without the session id,
