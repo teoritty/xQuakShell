@@ -3,6 +3,14 @@
 import {wails} from '../models';
 import {json} from '../models';
 
+export function AICancelChat(arg1:string):Promise<void>;
+
+export function AIChatHistory(arg1:string):Promise<Array<wails.MessageDTO>>;
+
+export function AIResolveConfirm(arg1:string,arg2:string,arg3:boolean):Promise<void>;
+
+export function AISendMessage(arg1:string,arg2:string,arg3:string,arg4:string):Promise<void>;
+
 export function AcceptTeamInvitation(arg1:string):Promise<void>;
 
 export function AckDetachedTabReturned(arg1:string):Promise<void>;
@@ -341,6 +349,8 @@ export function RevokeSyncDevice(arg1:string,arg2:string):Promise<void>;
 
 export function RevokeSyncDeviceReplacingPassword(arg1:string,arg2:string,arg3:string):Promise<void>;
 
+export function SaveAISettings(arg1:wails.AISettingsDTO,arg2:string):Promise<void>;
+
 export function SaveConnection(arg1:wails.ConnectionDTO):Promise<wails.ConnectionDTO>;
 
 export function SaveFolder(arg1:wails.FolderDTO):Promise<wails.FolderDTO>;
@@ -366,6 +376,8 @@ export function SendLocalTerminalInput(arg1:string,arg2:string):Promise<void>;
 export function SendSurfaceInput(arg1:string,arg2:string):Promise<void>;
 
 export function SendTerminalInput(arg1:string,arg2:string,arg3:string):Promise<void>;
+
+export function SetAIKey(arg1:string):Promise<void>;
 
 export function SetDiscoveryObserved(arg1:string,arg2:Array<string>):Promise<void>;
 

@@ -72,6 +72,14 @@ type AppAPI struct {
 	pluginOffers                PluginOfferCommands
 	pluginData                  PluginDataCommands
 	windows                     detachedWindows // ADR-024; see emit.go and handlers_detach.go
+
+	// The AI feature is wired by the composition root after the rest of the graph exists, because
+	// the operations broker is built over the services this struct owns: it needs the session
+	// manager, the transfers, the settings and the audit log, and none of them can be handed to
+	// NewAppAPI before they are constructed inside it.
+	aiChat     *usecase.AIChatService
+	aiConfirm  *usecase.AIConfirmPrompts
+	aiAudit    *usecase.AIAuditRecorder
 }
 
 // NewAppAPI creates a new AppAPI with the given dependencies.

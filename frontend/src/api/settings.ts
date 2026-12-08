@@ -57,6 +57,21 @@ export interface AppSettings {
   updateCheckOnStartup: boolean;
   autoReconnect: boolean;
   preserveTerminalContext: boolean;
+  aiEnabled: boolean;
+  aiDialect: string;
+  aiConfirmationMode: string;
+  aiChatScope: string;
+  aiAllowNewConnections: boolean;
+  aiMcpRootEnabled: boolean;
+  aiBaseUrl: string;
+  aiModel: string;
+  aiGuardModel: string;
+  // What the endpoint key is allowed to be known by: that one exists, and a tail short enough to
+  // tell two of them apart. The key itself has no field here in either direction - settings
+  // round-trip through this shape, so a credential field in it would be a credential in the
+  // webview - and a new one is written through SetAIKey alone.
+  aiKeySet: boolean;
+  aiKeyHint: string;
 }
 
 export interface AuditEntry {

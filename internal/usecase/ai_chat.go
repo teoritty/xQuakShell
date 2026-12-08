@@ -24,10 +24,14 @@ const aiTurnTimeout = 2 * time.Minute
 // carries the words the user sees; the sentinel lets the caller log which send stopped and why.
 var errAITurnLimit = errors.New("AI chat reached its per-message turn limit")
 
-// errAIChatBusy refuses a second Send on a chat that already has one running. Two sends on one
+// ErrAIChatBusy refuses a second Send on a chat that already has one running. Two sends on one
 // chat would interleave appends to the same history and orphan the first send's cancel slot, so
 // the second caller is refused outright rather than quietly corrupting the first.
-var errAIChatBusy = errors.New("another AI chat message is already in flight")
+//
+// It is exported because the chat door has to answer this case with its own sentence - "the
+// previous message is still running" - rather than the generic failure it would otherwise fall
+// through to, and matching on the error text is not a contract anything keeps.
+var ErrAIChatBusy = errors.New("another AI chat message is already in flight")
 
 // AIChatServiceConfig wires the agent loop to the one place AI operations are decided (the
 // broker), to the vault-backed credential assembly, to the provider factory, and to the sink the
@@ -100,8 +104,8 @@ func (s *AIChatService) Send(ctx context.Context, chatID string, o domain.AIOrig
 	runCtx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	if !s.beginChat(chatID, cancel) {
-		s.emitEvent(chatID, domain.AIEventError, "", errAIChatBusy.Error(), nil)
-		return errAIChatBusy
+		s.emitEvent(chatID, domain.AIEventError, "", ErrAIChatBusy.Error(), nil)
+		return ErrAIChatBusy
 	}
 	defer s.endChat(chatID)
 

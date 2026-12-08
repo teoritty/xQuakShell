@@ -1,5 +1,49 @@
 export namespace wails {
 	
+	export class AISettingsDTO {
+	    enabled: boolean;
+	    dialect: string;
+	    confirmationMode: string;
+	    chatScope: string;
+	    allowNewConnections: boolean;
+	    mcpRootEnabled: boolean;
+	    baseUrl: string;
+	    model: string;
+	    guardModel: string;
+	
+	    static createFrom(source: any = {}) {
+	        return new AISettingsDTO(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.enabled = source["enabled"];
+	        this.dialect = source["dialect"];
+	        this.confirmationMode = source["confirmationMode"];
+	        this.chatScope = source["chatScope"];
+	        this.allowNewConnections = source["allowNewConnections"];
+	        this.mcpRootEnabled = source["mcpRootEnabled"];
+	        this.baseUrl = source["baseUrl"];
+	        this.model = source["model"];
+	        this.guardModel = source["guardModel"];
+	    }
+	}
+	export class AIToolCallDTO {
+	    id: string;
+	    name: string;
+	    argsJson: string;
+	
+	    static createFrom(source: any = {}) {
+	        return new AIToolCallDTO(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.id = source["id"];
+	        this.name = source["name"];
+	        this.argsJson = source["argsJson"];
+	    }
+	}
 	export class AddGitHubRepositoryRequest {
 	    url: string;
 	    trusted: boolean;
@@ -74,6 +118,17 @@ export namespace wails {
 	    updateCheckOnStartup: boolean;
 	    autoReconnect: boolean;
 	    preserveTerminalContext: boolean;
+	    aiEnabled: boolean;
+	    aiDialect: string;
+	    aiConfirmationMode: string;
+	    aiChatScope: string;
+	    aiAllowNewConnections: boolean;
+	    aiMcpRootEnabled: boolean;
+	    aiBaseUrl: string;
+	    aiModel: string;
+	    aiGuardModel: string;
+	    aiKeySet: boolean;
+	    aiKeyHint: string;
 	
 	    static createFrom(source: any = {}) {
 	        return new AppSettingsDTO(source);
@@ -122,6 +177,17 @@ export namespace wails {
 	        this.updateCheckOnStartup = source["updateCheckOnStartup"];
 	        this.autoReconnect = source["autoReconnect"];
 	        this.preserveTerminalContext = source["preserveTerminalContext"];
+	        this.aiEnabled = source["aiEnabled"];
+	        this.aiDialect = source["aiDialect"];
+	        this.aiConfirmationMode = source["aiConfirmationMode"];
+	        this.aiChatScope = source["aiChatScope"];
+	        this.aiAllowNewConnections = source["aiAllowNewConnections"];
+	        this.aiMcpRootEnabled = source["aiMcpRootEnabled"];
+	        this.aiBaseUrl = source["aiBaseUrl"];
+	        this.aiModel = source["aiModel"];
+	        this.aiGuardModel = source["aiGuardModel"];
+	        this.aiKeySet = source["aiKeySet"];
+	        this.aiKeyHint = source["aiKeyHint"];
 	    }
 	}
 	export class AuditEntryDTO {
@@ -1564,6 +1630,44 @@ export namespace wails {
 	        this.name = source["name"];
 	        this.messages = source["messages"];
 	    }
+	}
+	export class MessageDTO {
+	    role: string;
+	    content: string;
+	    toolCallId?: string;
+	    toolName?: string;
+	    toolCalls?: AIToolCallDTO[];
+	
+	    static createFrom(source: any = {}) {
+	        return new MessageDTO(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.role = source["role"];
+	        this.content = source["content"];
+	        this.toolCallId = source["toolCallId"];
+	        this.toolName = source["toolName"];
+	        this.toolCalls = this.convertValues(source["toolCalls"], AIToolCallDTO);
+	    }
+	
+		convertValues(a: any, classs: any, asMap: boolean = false): any {
+		    if (!a) {
+		        return a;
+		    }
+		    if (a.slice && a.map) {
+		        return (a as any[]).map(elem => this.convertValues(elem, classs));
+		    } else if ("object" === typeof a) {
+		        if (asMap) {
+		            for (const key of Object.keys(a)) {
+		                a[key] = new classs(a[key]);
+		            }
+		            return a;
+		        }
+		        return new classs(a);
+		    }
+		    return a;
+		}
 	}
 	export class PendingKeyDTO {
 	    id: string;

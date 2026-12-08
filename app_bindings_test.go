@@ -40,6 +40,11 @@ var notBound = map[string]string{
 	"SetPeerTrustService":            "wiring",
 	"Sessions":                       "wiring: accessor for the composition root",
 	"SettingsService":                "wiring: accessor for the composition root",
+	"Transfers":                      "wiring: accessor for the composition root",
+	"Vault":                          "wiring: accessor for the composition root",
+	"Audit":                          "wiring: accessor for the composition root",
+	"SetAIServices":                  "wiring, main_ai.go",
+	"AIConfirmUI":                    "wiring: the broker's confirmation emitter, handed over in main_ai.go",
 
 	// Backend-initiated callbacks and lifecycle, never called from JS.
 	"EmitPluginContributionsChanged": "backend-initiated event emitter",
@@ -51,6 +56,7 @@ var notBound = map[string]string{
 	"EmitPluginDataReport":           "backend-initiated event emitter",
 	"EmitDiscoveryTreeChanged":       "backend-initiated event emitter",
 	"EmitNodeDetailsChanged":         "backend-initiated event emitter",
+	"EmitAIChat":                     "backend-initiated event emitter, handed to the chat loop in main_ai.go",
 	"HandlePluginViewMessage":        "implements usecase.PluginViewSink",
 	"OnEmbedReady":                   "callback for embedTunnels.SetEmbedReadyHandler",
 	"StopDebugLogWindow":             "lifecycle, driven from the backend",

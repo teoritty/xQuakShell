@@ -156,6 +156,10 @@ func composeApp() *App {
 	wireLocalTerminal(api, auditLogRepo)
 	wireSync(api, vaultRepo, portableLayout.DataRoot(), vaultDir)
 	wirePluginDataSync(api, pluginRuntime, portableData, vaultRepo, vaultDir)
+	// AI last: the broker is built over the services the ones above already wired, and it reaches
+	// none of the plugin runtime - a plugin cannot start an agent any more than it can start a
+	// local shell.
+	composeAI(api, knownHostsRepo, auditLogRepo, vaultDir)
 
 	app := &App{api: api, plugins: pluginRuntime}
 	wireDetachedWindows(app)
