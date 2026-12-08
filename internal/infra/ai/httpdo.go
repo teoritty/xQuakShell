@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"strings"
 	"time"
@@ -17,8 +18,11 @@ import (
 )
 
 const (
-	// requestTimeout bounds one turn end to end. A model endpoint that has stopped responding is
-	// the slowest thing an AI operation can wait on, and the UI has to be able to come back.
+	// requestTimeout bounds the phases of a connection whose cost is a hung socket: dial, TLS
+	// handshake, and the wait for response headers. It deliberately does not bound the response
+	// body - a streamed answer is a body that stays open for as long as the model keeps talking,
+	// and a whole-request clock would cut the longest legitimate turn. The stream is bounded by
+	// the caller's per-turn context and by the byte caps below.
 	requestTimeout = 30 * time.Second
 
 	// maxResponseBytes bounds how much of one answer the process will hold: a whole MiB of prose is
@@ -61,8 +65,19 @@ type transport struct {
 }
 
 func newTransport() *transport {
+	dialer := &net.Dialer{Timeout: requestTimeout, KeepAlive: 30 * time.Second}
 	return &transport{httpClient: &http.Client{
-		Timeout: requestTimeout,
+		// No http.Client.Timeout: that clock runs over the response body as well, which for a
+		// streaming chat turn is the whole generation. The deadlines below bound only the
+		// phases where silence means a dead connection.
+		Transport: &http.Transport{
+			DialContext:           dialer.DialContext,
+			TLSHandshakeTimeout:   requestTimeout,
+			ResponseHeaderTimeout: requestTimeout,
+			ExpectContinueTimeout: 5 * time.Second,
+			IdleConnTimeout:       90 * time.Second,
+			ForceAttemptHTTP2:     true,
+		},
 		// The base URL is user-supplied and the key rides in a header to it. A redirect that
 		// leaves TLS would hand that key to the new host in clear text, so the AI transport
 		// applies the same rule the forge clients do instead of trusting http.DefaultCheckRedirect.

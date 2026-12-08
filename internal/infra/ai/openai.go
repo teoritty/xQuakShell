@@ -34,11 +34,28 @@ func bearerAuth(apiKey string) http.Header {
 }
 
 // outMessage is one conversation line on the wire. A tool result is a message of its own role with
-// the call ID attached, which is how the provider matches an answer to the call it answers.
+// the call ID attached, which is how the provider matches an answer to the call it answers; the
+// asking side travels as a message.tool_calls array on the assistant message, because a result
+// replayed without the turn that asked for it is an orphan the endpoint rejects.
 type outMessage struct {
-	Role       string `json:"role"`
-	Content    string `json:"content"`
-	ToolCallID string `json:"tool_call_id,omitempty"`
+	Role       string        `json:"role"`
+	Content    string        `json:"content"`
+	ToolCallID string        `json:"tool_call_id,omitempty"`
+	ToolCalls  []outToolCall `json:"tool_calls,omitempty"`
+}
+
+// outToolCall mirrors inToolCall back out. Arguments travel as the JSON *text* the model wrote, not
+// as a decoded object - that is this dialect's shape, and re-encoding would let Go's key ordering
+// silently disagree with what the provider tokenised on the previous turn.
+type outToolCall struct {
+	ID       string              `json:"id"`
+	Type     string              `json:"type"`
+	Function outToolCallFunction `json:"function"`
+}
+
+type outToolCallFunction struct {
+	Name      string `json:"name"`
+	Arguments string `json:"arguments"`
 }
 
 type outFunction struct {
@@ -65,7 +82,15 @@ type outRequest struct {
 func portMessages(msgs []domain.AIMessage) []outMessage {
 	out := make([]outMessage, 0, len(msgs))
 	for _, m := range msgs {
-		out = append(out, outMessage{Role: m.Role, Content: m.Content, ToolCallID: m.ToolCallID})
+		wire := outMessage{Role: m.Role, Content: m.Content, ToolCallID: m.ToolCallID}
+		for _, call := range m.ToolCalls {
+			wire.ToolCalls = append(wire.ToolCalls, outToolCall{
+				ID:       call.ID,
+				Type:     "function",
+				Function: outToolCallFunction{Name: call.Name, Arguments: argsOrEmpty(call.ArgsJSON)},
+			})
+		}
+		out = append(out, wire)
 	}
 	return out
 }

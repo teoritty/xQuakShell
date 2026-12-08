@@ -82,8 +82,11 @@ type antRequest struct {
 // difference from the port rather than a convenience.
 //
 // A tool result is a user-side block: the model asked for a call, and the harness answering it is
-// on the user's side of the exchange.
-func splitMessages(msgs []domain.AIMessage) (string, []antMessage) {
+// on the user's side of the exchange. The asking turn stays on the assistant's side as tool_use
+// blocks — a tool_result with no preceding tool_use in the assistant message before it is an orphan
+// this endpoint refuses, so the calls have to be replayed with their prose, in the order the model
+// produced them.
+func splitMessages(msgs []domain.AIMessage) (string, []antMessage, error) {
 	var system strings.Builder
 	out := make([]antMessage, 0, len(msgs))
 	for _, m := range msgs {
@@ -93,16 +96,46 @@ func splitMessages(msgs []domain.AIMessage) (string, []antMessage) {
 				system.WriteString("\n")
 			}
 			system.WriteString(m.Content)
-			continue
 		case "tool":
 			out = append(out, antMessage{Role: "user", Content: []antBlock{
 				{Type: "tool_result", ToolUseID: m.ToolCallID, Content: m.Content},
 			}})
+		case "assistant":
+			blocks, err := assistantBlocks(m)
+			if err != nil {
+				return "", nil, err
+			}
+			out = append(out, antMessage{Role: m.Role, Content: blocks})
 		default:
 			out = append(out, antMessage{Role: m.Role, Content: []antBlock{{Type: "text", Text: m.Content}}})
 		}
 	}
-	return system.String(), out
+	return system.String(), out, nil
+}
+
+// assistantBlocks renders one asking turn as the assistant-side content this dialect expects: the
+// prose followed by a tool_use block per call. A call with no arguments still produces a block -
+// this wire wants an empty input object rather than an absent one, and dropping the block would
+// orphan the tool_result that follows it.
+func assistantBlocks(m domain.AIMessage) ([]antBlock, error) {
+	if len(m.ToolCalls) == 0 {
+		return []antBlock{{Type: "text", Text: m.Content}}, nil
+	}
+	blocks := make([]antBlock, 0, len(m.ToolCalls)+1)
+	if m.Content != "" {
+		blocks = append(blocks, antBlock{Type: "text", Text: m.Content})
+	}
+	for _, call := range m.ToolCalls {
+		// Unlike the OpenAI dialect, this wire embeds the arguments as a JSON object rather
+		// than passing them through as text, so a malformed payload here would corrupt the
+		// whole request body; it fails as the named bug it is instead.
+		input := argsOrEmpty(call.ArgsJSON)
+		if !json.Valid([]byte(input)) {
+			return nil, fmt.Errorf("assistant tool call %s has malformed arguments", call.Name)
+		}
+		blocks = append(blocks, antBlock{Type: "tool_use", ID: call.ID, Name: call.Name, Input: json.RawMessage(input)})
+	}
+	return blocks, nil
 }
 
 // antTools mirrors the OpenAI dialect's schema guard: a malformed schema is named here instead of
@@ -158,7 +191,10 @@ func (c *anthropicClient) Turn(ctx context.Context, req domain.AITurnRequest) (d
 	if err != nil {
 		return domain.AITurnResult{}, err
 	}
-	system, messages := splitMessages(req.Messages)
+	system, messages, err := splitMessages(req.Messages)
+	if err != nil {
+		return domain.AITurnResult{}, err
+	}
 	payload := antRequest{
 		Model:     req.Creds.Model,
 		System:    system,

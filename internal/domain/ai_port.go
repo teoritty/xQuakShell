@@ -14,12 +14,16 @@ type AICreds struct {
 
 // AIMessage is one line of the conversation. ToolCallID and ToolName are set only on a tool result,
 // which is what binds an answer to the call it answers — a provider that cannot match them rejects the
-// turn rather than guessing which call a result belongs to.
+// turn rather than guessing which call a result belongs to. ToolCalls is the other half of that
+// pairing, on the assistant's side: a tool result replayed without the assistant turn that asked for
+// the call is an orphan every provider refuses, so an asking turn has to be storable and replayable
+// exactly as it happened, prose and calls together.
 type AIMessage struct {
 	Role       string // system | user | assistant | tool
 	Content    string
 	ToolCallID string
 	ToolName   string
+	ToolCalls  []AIToolCall
 }
 
 // AIToolDef advertises one broker tool to the model. SchemaJSON is the provider-neutral JSON schema
