@@ -45,8 +45,8 @@
   "baseline": {
     "files": {
       "frontend/src/lib/AuditLogView.svelte": {
-        "codeLines": 434,
-        "scriptCodeLines": 85
+        "codeLines": 426,
+        "scriptCodeLines": 84
       },
       "frontend/src/lib/ConnectionDetails.svelte": {
         "codeLines": 293,

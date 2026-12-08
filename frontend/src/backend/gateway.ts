@@ -419,6 +419,8 @@ export interface AppGateway extends SyncGateway, TeamGateway {
 
   RemovePeerTrust(arg1: string, arg2: string): Promise<void>;
 
+  SaveAISettings(arg1: wails.AISettingsDTO, arg2: string): Promise<void>;
+
   SaveConnection(arg1: wails.ConnectionDTO): Promise<wails.ConnectionDTO>;
 
   SaveFolder(arg1: wails.FolderDTO): Promise<wails.FolderDTO>;
@@ -448,6 +450,8 @@ export interface AppGateway extends SyncGateway, TeamGateway {
   SelectPluginSourceDir(): Promise<string>;
 
   SendTerminalInput(arg1: string, arg2: string, arg3: string): Promise<void>;
+
+  SetAIKey(arg1: string): Promise<void>;
 
   SetGitHubRepositoryTrust(arg1: wails.SetGitHubRepositoryTrustRequest): Promise<void>;
 

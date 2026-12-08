@@ -154,6 +154,51 @@ export async function fetchVersionInfo(): Promise<VersionInfo | null> {
   );
 }
 
+// The AI section as SaveAISettings writes it; field names mirror the generated DTO. The endpoint
+// key is not part of it - the section carries policy and endpoint only, the key goes through
+// SetAIKey alone.
+export interface AISettingsSection {
+  enabled: boolean;
+  dialect: string;
+  confirmationMode: string;
+  chatScope: string;
+  allowNewConnections: boolean;
+  mcpRootEnabled: boolean;
+  baseUrl: string;
+  model: string;
+  guardModel: string;
+}
+
+// Unlike plugin settings, the AI save RPC carries no result DTO with a reauthRequired flag, so the
+// refusal to loosen the confirmation policy without the master password reaches the dialog only as
+// this fixed sentence - the presentation layer's mapping of domain.ErrAIReauthRequired. Matching it
+// is the only branch the dialog can take; the backend remains the one that decides whether a write
+// needs the password, and this string only decides whether the section re-asks inline instead of
+// raising a toast. If the wording changes on either side, this constant and that mapping move together.
+const AI_REAUTH_MESSAGE = 're-enter the master password to loosen the AI confirmation policy';
+
+/** True when a failed AI settings write is the backend asking for the master password. */
+export function isAIReauthError(err: unknown): boolean {
+  return (err instanceof Error ? err.message : String(err)).includes(AI_REAUTH_MESSAGE);
+}
+
+// Rethrows so the AI section drives its own re-auth loop; the re-auth sentence is silenced from the
+// global toast because the section renders that one inline, while any other failure both throws and
+// reports, as everywhere in this layer.
+export async function saveAISettings(ai: AISettingsSection, masterPassword = ''): Promise<void> {
+  return callBackendVoid('Save AI settings', (app) => app.SaveAISettings(ai, masterPassword), {
+    rethrow: true,
+    silence: (msg) => msg.includes(AI_REAUTH_MESSAGE),
+  });
+}
+
+// Write-only on purpose: there is no matching getter, so the field this comes from is always blank
+// and an empty string here is the deliberate "clear the key" action rather than a round-trip that
+// lost a value.
+export async function setAIKey(key: string): Promise<void> {
+  return callBackendVoid('Set AI key', (app) => app.SetAIKey(key), { rethrow: true });
+}
+
 export async function putSettings(settings: Partial<AppSettings>): Promise<void> {
   return callBackendVoid('Save settings', (app) => {
     const payload = {
