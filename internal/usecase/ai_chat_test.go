@@ -108,11 +108,17 @@ type aiChatSessions struct {
 	lastSessionID string
 	lastCommand   string
 	execResult    domain.AIExecResult
+	// onExec runs while a command is "in flight", which is where a test stands in for the
+	// user pressing Stop in the middle of a running tool rather than between turns.
+	onExec func()
 }
 
 func (s *aiChatSessions) ExecContext(_ context.Context, sessionID, command string, _ int) (domain.AIExecResult, error) {
 	s.hit("ExecContext")
 	s.lastSessionID, s.lastCommand = sessionID, command
+	if s.onExec != nil {
+		s.onExec()
+	}
 	return s.execResult, nil
 }
 
@@ -174,6 +180,75 @@ func enabledChatSettings() domain.AISettings {
 	// Bypass keeps the confirmation dialog out of the loop tests: the dialog's own behaviour is
 	// covered by the broker's write tests, and here the object under test is the loop.
 	return domain.AISettings{Enabled: true, ConfirmationMode: domain.AIConfirmBypass, Dialect: domain.AIDialectOpenAI, Model: "m"}
+}
+
+// historyHasToolResult finds the tool-role line answering one call id.
+func historyHasToolResult(history []domain.AIMessage, callID string) bool {
+	for _, m := range history {
+		if m.Role == "tool" && m.ToolCallID == callID {
+			return true
+		}
+	}
+	return false
+}
+
+// assertNoOrphanAskingTurns checks the provider-side invariant over a whole request: every call
+// id on a replayed assistant asking-turn has a matching tool-role result in the same request.
+// Both dialects reject the pair missing - OpenAI requires tool_calls to be followed by tool
+// messages, Anthropic a tool_result after every tool_use - so one orphan makes every later
+// request for that chat a 400.
+func assertNoOrphanAskingTurns(t *testing.T, req domain.AITurnRequest) {
+	t.Helper()
+	results := map[string]bool{}
+	for _, m := range req.Messages {
+		if m.Role == "tool" {
+			results[m.ToolCallID] = true
+		}
+	}
+	for _, m := range req.Messages {
+		for _, call := range m.ToolCalls {
+			if !results[call.ID] {
+				t.Errorf("request replays assistant call %s with no tool result; both providers reject a pair missing", call.ID)
+			}
+		}
+	}
+}
+
+// A cancel landing mid-batch must not leave the asking turn orphaned: the next Send replays the
+// history, and an assistant tool_calls turn whose later calls never got results makes every
+// remaining message of the session a provider rejection. The stop therefore has to be answered
+// for the calls that will never run.
+func TestCancelMidToolBatchLeavesNoOrphanAskingTurn(t *testing.T) {
+	h := newAIChatHarness(enabledChatSettings())
+	// The stop lands while the first command is running: the first call still finishes (its
+	// result is real), the second never starts.
+	h.sessions.onExec = func() { h.svc.Cancel("c1") }
+	h.client.answers = []domain.AITurnResult{
+		{Calls: []domain.AIToolCall{
+			{ID: "id_a", Name: aiToolExec, ArgsJSON: `{"command":"one"}`},
+			{ID: "id_b", Name: aiToolExec, ArgsJSON: `{"command":"two"}`},
+		}},
+		{Text: "stopped, nothing more"},
+	}
+
+	err := h.svc.Send(context.Background(), "c1", chatOrigin(), "run two commands")
+	if !errors.Is(err, context.Canceled) {
+		t.Fatalf("Send error = %v, want context.Canceled", err)
+	}
+	if got := h.sessions.hits["ExecContext"]; got != 1 {
+		t.Errorf("exec ran %d times, want 1: the second call must not run after the stop", got)
+	}
+	for _, id := range []string{"id_a", "id_b"} {
+		if !historyHasToolResult(h.svc.History("c1"), id) {
+			t.Errorf("history has no tool result for %s; the asking turn is now an orphan and the next request is a provider 400", id)
+		}
+	}
+
+	// The chat must stay usable afterwards: the next Send replays the complete pairs.
+	if err := h.svc.Send(context.Background(), "c1", chatOrigin(), "still there?"); err != nil {
+		t.Fatalf("second Send: %v", err)
+	}
+	assertNoOrphanAskingTurns(t, h.client.request(1))
 }
 
 // toolMessages pulls the tool-role lines out of a recorded request so a test can assert on the
@@ -328,6 +403,9 @@ func TestTurnLimitStopsALoopingModel(t *testing.T) {
 	if !ok || last.Kind != domain.AIEventError || !strings.Contains(last.Detail, "turn limit reached") {
 		t.Errorf("last event = %+v, want an error event saying the turn limit was reached", last)
 	}
+	// The cap ends the send after a complete batch; it must not strand a half-answered asking
+	// turn either - the next message on this chat replays all of it.
+	assertNoOrphanAskingTurns(t, h.client.request(aiMaxTurns-1))
 }
 
 // Cancel has to reach the in-flight provider call, not just mark the service stopped: the model's

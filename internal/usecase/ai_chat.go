@@ -169,10 +169,14 @@ func (s *AIChatService) askModel(ctx context.Context, creds domain.AICreds, clie
 }
 
 func (s *AIChatService) runCalls(ctx context.Context, chatID string, o domain.AIOrigin, calls []domain.AIToolCall) error {
-	for _, call := range calls {
+	for i, call := range calls {
 		// A cancel that lands while a previous tool is running must stop the rest of the batch:
-		// the user stopped the message, not just the model call.
+		// the user stopped the message, not just the model call. But the stopped batch still has
+		// to close its asking turn: providers reject a replayed assistant tool_calls turn whose
+		// later calls never got results, so abandoning the loop here without answering the
+		// skipped calls would break every later message of this chat with a provider 400.
 		if ctx.Err() != nil {
+			s.fillCancelledCalls(chatID, calls[i:])
 			return ctx.Err()
 		}
 		s.emitEvent(chatID, domain.AIEventToolStart, call.Name, call.ArgsJSON, nil)
@@ -184,6 +188,17 @@ func (s *AIChatService) runCalls(ctx context.Context, chatID string, o domain.AI
 		s.emitEvent(chatID, domain.AIEventToolDone, call.Name, aiEventDetail(result), nil)
 	}
 	return nil
+}
+
+// fillCancelledCalls answers the calls a cancelled batch will never run, one result per call id.
+// The wording is the one the model is allowed to relay: the user stopped the message, nothing
+// failed. Without these the asking turn is an orphan and the next Send is a provider rejection.
+func (s *AIChatService) fillCancelledCalls(chatID string, skipped []domain.AIToolCall) {
+	const cancelled = `{"error":"cancelled before the tool ran"}`
+	for _, call := range skipped {
+		s.appendHistory(chatID, domain.AIMessage{Role: "tool", Content: cancelled, ToolCallID: call.ID, ToolName: call.Name})
+		s.emitEvent(chatID, domain.AIEventToolDone, call.Name, "cancelled before the tool ran", nil)
+	}
 }
 
 func (s *AIChatService) finishAnswer(chatID, text string) error {
