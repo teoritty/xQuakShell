@@ -17,6 +17,9 @@ import (
 // is 256 bits of machine-generated entropy that no human ever sees or types. The expensive scrypt
 // pass belongs on the credentials that wrap it, where the secret is a password someone chose.
 func newVaultKey() (*age.X25519Identity, error) {
+	//lint:ignore SA1019 age deprecated this as post-quantum advice, not removal. Migrating to
+	// GenerateHybridIdentity changes the envelope's at-rest format and needs its own change
+	// with a migration plan under ADR-017's on-disk rules - not carried inside a dependency bump.
 	key, err := age.GenerateX25519Identity()
 	if err != nil {
 		return nil, fmt.Errorf("vault key generate: %w", err)
