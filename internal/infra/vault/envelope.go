@@ -15,7 +15,16 @@ import (
 // with a credential; the envelope describes how the ciphertext is wrapped and is readable with
 // none. A build that cannot open a file needs to say which of the two is wrong, and only a number
 // outside the encryption can tell it.
-const CurrentEnvelopeVersion = 1
+//
+// Version 2 is the post-quantum move: the vault key is an age hybrid identity rather than an
+// X25519 one, and the payload is encrypted to that key alone. The two kinds of recipient cannot
+// share one age file - the library refuses it, correctly, because an X25519-decryptable copy of
+// the payload is exactly what a harvest-now attacker wants - so switching the key means every
+// wrap moves to it, and a wrap can only move under the credential that fills it. Version 1 files
+// stay readable through the X25519 fallback in parseVaultKey; an unlock upgrades one only when it
+// holds no wrap it cannot move (see Session.ConvertEnvelope), and a vault with a recovery wrap
+// upgrades at the next credential rotation, where both wraps move together.
+const CurrentEnvelopeVersion = 2
 
 // legacyAgeHeader is the first line of any age v1 file. Vaults written before recovery keys existed
 // are raw age files, so their first bytes are this and nothing else needs to be stored to recognise

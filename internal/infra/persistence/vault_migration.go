@@ -73,6 +73,14 @@ func (r *VaultRepo) CompleteMigration(_ context.Context, masterPassword string, 
 		if err := session.Rekey(masterPassword); err != nil {
 			return nil, fmt.Errorf("vault migration rekey: %w", err)
 		}
+	} else if !session.HasRecoveryWrap() {
+		// The schema backup above already covers the envelope upgrade: nothing has been written to
+		// disk yet, so the bytes it filed are exactly the ones this rewrite replaces. A version 1
+		// envelope that still holds a recovery wrap waits, as it does at unlock, for a credential
+		// rotation to move both wraps at once.
+		if err := session.UpgradeEnvelope(masterPassword); err != nil {
+			return nil, fmt.Errorf("vault migration envelope: %w", err)
+		}
 	}
 	if err := session.Save(data); err != nil {
 		return nil, fmt.Errorf("vault migration write: %w", err)

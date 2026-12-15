@@ -23,7 +23,7 @@ fixes, including security fixes, ship in a new release rather than as patches to
 | Manifest schema | unchanged |
 | `bundleFormat` | 1.0.0 (unchanged) |
 | Vault schema | 5 (unchanged) |
-| Vault envelope | 1 (unchanged) |
+| Vault envelope | 2 (was 1; see BREAKING) |
 | Audit schema | 1 (unchanged) |
 | `syncProtocol` | 1.0.0 (unchanged) |
 | Sync crypto suite | 1 (unchanged) |
@@ -33,7 +33,14 @@ fixes, including security fixes, ship in a new release rather than as patches to
 
 ### BREAKING
 
-Nothing.
+**The vault envelope moved from 1 to 2: the vault key is now an age hybrid (post-quantum)
+identity.** A vault whose only credential is the master password is rewritten the first time this
+release unlocks it, after a byte copy of the previous file is saved as `vault.age.envelope-v1.bak`;
+an earlier release can no longer open the rewritten file, and rolling the application back means
+restoring that copy. Vaults that also hold a recovery key are deliberately left unrewritten until
+the master password and recovery key are rotated together (change master password, or a recovery
+reset) - no credential stops working that the user did not rotate. Old vault files stay readable
+by this release either way.
 
 ### Added
 
