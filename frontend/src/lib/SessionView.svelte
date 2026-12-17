@@ -6,7 +6,7 @@
   import FileTree from './FileTree.svelte';
   import LocalFileTree from './LocalFileTree.svelte';
   import TransferPanel from './TransferPanel.svelte';
-  import { onDestroy } from 'svelte';
+  import { createEventDispatcher, onDestroy, onMount } from 'svelte';
   import type { Session } from '../stores/appState';
   import { closeSession } from '../actions/sessionActions';
   import { reconnectNow, stopAutoReconnect } from '../actions/reconnectActions';
@@ -16,6 +16,7 @@
   import { connectionProtocols } from '../actions/protocolActions';
   import { hasFilePanel } from './filePanelCapability';
   import AIPanel from './ai/AIPanel.svelte';
+  import { handoverAIHomeTo } from '../stores/aiHomeState';
   import { Loader2, XCircle, Circle } from 'lucide-svelte';
 
   export let session: Session;
@@ -28,6 +29,16 @@
    * `filesCollapsed`, so closing the panel brings back exactly the file panes the user had.
    */
   export let aiOpen: boolean = false;
+
+  const dispatch = createEventDispatcher<{ aiHandover: void; aiFiles: void }>();
+
+  // A connection made while the window-less chat dock was open takes this session over: the dock
+  // closes and the chat continues here, in the AI column over the file browser, under the same
+  // chat id - the conversation moves, nothing resets. The first session mounted wins; the tile
+  // opens the column on the aiHandover event.
+  onMount(() => {
+    if (handoverAIHomeTo(session.sessionId)) dispatch('aiHandover');
+  });
 
   // Rebuilt when the session changes, so the terminal is never wired to the previous tab's id.
   $: sessionIO = sessionTerminalIO(session.sessionId);
@@ -122,6 +133,31 @@
 </script>
 
 <div class="session-view" class:visible={active}>
+  <!--
+    The chat column belongs to the session, not to the terminal: an embed session (RDP and other
+    connector desktops) has no terminal, and a chat that only existed in the terminal branch
+    vanished the moment the assistant opened a connection for the user - the answer they asked for
+    hid the question they asked it with. One snippet keeps both bodies spelling the split the same
+    way.
+  -->
+  {#snippet aiColumn()}
+    {#if aiOpen}
+    <div
+      class="split-handle-h"
+      on:mousedown={startHResize}
+      role="separator"
+      aria-orientation="vertical"
+    ></div>
+    <div class="ai-column" style="flex: {100 - splitRatio}">
+      <AIPanel
+        sessionId={session.sessionId}
+        localRoot={localPanePath}
+        filesToggle={showFilePanel}
+        on:files={() => dispatch('aiFiles')}
+      />
+    </div>
+    {/if}
+  {/snippet}
   {#if session.state === 'error'}
     <div class="session-status error">
       <div class="status-icon"><XCircle size={28} /></div>
@@ -155,9 +191,10 @@
       through to the terminal/connecting states below.
     -->
     <div class="session-content">
-      <div class="embed-area" style="flex: 100">
+      <div class="embed-area" style="flex: {aiOpen ? splitRatio : 100}">
         <SessionEmbedPanel {session} {active} />
       </div>
+      {@render aiColumn()}
     </div>
   {:else if session.state === 'connecting'}
     <div class="session-status">
@@ -171,17 +208,8 @@
           <Terminal io={sessionIO} {active} />
         {/key}
       </div>
-      {#if aiOpen}
-      <div
-        class="split-handle-h"
-        on:mousedown={startHResize}
-        role="separator"
-        aria-orientation="vertical"
-      ></div>
-      <div class="ai-column" style="flex: {100 - splitRatio}">
-        <AIPanel sessionId={session.sessionId} localRoot={localPanePath} />
-      </div>
-      {:else if filesVisible}
+      {@render aiColumn()}
+      {#if !aiOpen && filesVisible}
       <div
         class="split-handle-h"
         on:mousedown={startHResize}

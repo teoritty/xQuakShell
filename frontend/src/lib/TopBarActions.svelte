@@ -11,6 +11,10 @@
   import { createEventDispatcher } from 'svelte';
   import { Settings, FileText, Shield, Fingerprint, Terminal, Key, Puzzle } from 'lucide-svelte';
   import SyncStatusChip from './SyncStatusChip.svelte';
+  // The one surface here that is not a manager dialog: the chat door for a window-less
+  // application. It owns its own visibility (no session window exists) and its own store, so the
+  // flags rule above still holds - App never sees this button.
+  import AIHomeButton from './ai/AIHomeButton.svelte';
 
   const dispatch = createEventDispatcher();
 
@@ -29,6 +33,7 @@
 
 <div class="top-bar-actions">
   <SyncStatusChip on:open={() => dispatch('sync')} />
+  <AIHomeButton />
   {#each actions as action (action.event)}
     <button class="ghost top-btn" title={$t(action.titleKey)} on:click={() => dispatch(action.event)}>
       <svelte:component this={action.icon} size={14} />

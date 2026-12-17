@@ -44,9 +44,9 @@ for (const file of panelFiles) {
 }
 
 const sessionView = stripComments(readFileSync(join(SRC, 'lib', 'SessionView.svelte'), 'utf8'));
-const aiAt = sessionView.indexOf('{#if aiOpen}');
-const filesAt = sessionView.indexOf('{:else if filesVisible}');
-assert(aiAt >= 0, 'SessionView offers an AI column');
+const aiAt = sessionView.indexOf('{@render aiColumn()}');
+const filesAt = sessionView.indexOf('{#if !aiOpen && filesVisible}');
+assert(/#snippet aiColumn\(\)/.test(sessionView), 'SessionView offers an AI column');
 assert(filesAt > aiAt, 'the file column is the alternative to the AI column, never beside it');
 assert(
   !/filesCollapsed\s*(=[^=]|\+\+|--)/.test(sessionView),
@@ -67,11 +67,62 @@ assert(
   'ChatTranscript asks for a read per row, on whether that row is covered - not on whether anything was read before'
 );
 
+// "New chat" is reachable from the header while the history view covers the transcript, and the
+// body renders one or the other on `historyOpen` alone. A handler that mints the fresh id without
+// closing the view changes state nobody can see - the click looks dead - so the close is pinned.
+assert(
+  /function onNewChat\(\)[^}]*historyOpen\s*=\s*false;/.test(panel),
+  'AIPanel.onNewChat closes the history view: a new chat must replace it, not hide behind it'
+);
+
+// The window-less AI dock. Two invariants a reviewer cannot keep noticing by hand: the top-bar
+// button exists exactly while no connection window does (a second door into the same chat next to
+// the session one would be a contradiction), and the dock itself stays put when the first session
+// arrives - a visibility flag that follows $sessions would yank an open conversation away the
+// moment the user connects, which is the whole predictability requirement of this feature.
+const app = stripComments(readFileSync(join(SRC, 'App.svelte'), 'utf8'));
+const homeButton = stripComments(readFileSync(join(HERE, 'AIHomeButton.svelte'), 'utf8'));
+const homeDock = stripComments(readFileSync(join(HERE, 'AIHomeDock.svelte'), 'utf8'));
+assert(
+  /\$:\s*available\s*=\s*\$sessions\.length === 0 && \$aiFeatureEnabled/.test(homeButton),
+  'the top-bar AI chat button renders only while there is no connection window and the feature is on'
+);
+assert(
+  /<AIHomeDock/.test(app) && /\{#if \$aiHomeOpen\}/.test(homeDock) && !/aiHomeOpen\.set\([^)]*\$sessions/.test(homeDock),
+  'the open home dock survives the first connection - nothing in the layout closes it when a session appears'
+);
+
 const tileGroup = stripComments(readFileSync(join(SRC, 'lib', 'tiles', 'TileGroup.svelte'), 'utf8'));
 assert(/showAIToggle/.test(tileGroup), 'the tile header offers an AI button');
 assert(
   /showAIToggle\s*=\s*!!activeSession\s*&&\s*\$aiFeatureEnabled/.test(tileGroup),
   'the AI button renders only for a session and only while the feature is on in settings'
+);
+
+// Handover: a session appearing while the home dock is open must open the AI column over the file
+// browser (not a fresh chat) and give the panel a way back. The chain store → SessionView →
+// TileGroup is invisible until it breaks, so the shape is pinned.
+assert(
+  /handoverAIHomeTo\(session\.sessionId\)/.test(sessionView) && /dispatch\('aiHandover'\)/.test(sessionView),
+  'a mounting session takes over the open home chat and asks its tile to open the AI column'
+);
+assert(
+  /on:aiHandover=\{\(\) => \(aiOpenFor = tab\.session\.sessionId\)\}/.test(tileGroup),
+  'the tile answers the handover by opening the AI column for exactly that session'
+);
+assert(
+  /filesToggle=\{showFilePanel\}/.test(sessionView) && /dispatch\('files'\)/.test(panel) && !/filesToggle/.test(homeDock),
+  'the session AI panel offers the way back to the file manager; the home dock does not'
+);
+
+// An embed session (RDP and other connector desktops) has no terminal, so the chat column has to be
+// rendered by its branch too: the assistant that just opened a connection for the user must not have
+// its own answer replace the chat the user asked it in.
+assert(
+  /#snippet aiColumn\(\)/.test(sessionView) &&
+    (sessionView.match(/\{@render aiColumn\(\)\}/g) || []).length === 2 &&
+    /class="embed-area" style="flex: \{aiOpen \? splitRatio : 100\}"[\s\S]{0,120}\{@render aiColumn\(\)\}/.test(sessionView),
+  'the chat column is one snippet shared by the terminal and the embed body, and the embed body shrinks for it'
 );
 
 console.log('aiPanelMarkup.test.ts passed');

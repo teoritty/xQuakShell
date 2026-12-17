@@ -210,6 +210,8 @@
           active={tile.activeTabId === tab.session.sessionId}
           filesCollapsed={collapsed}
           aiOpen={aiOpenFor === tab.session.sessionId}
+          on:aiHandover={() => (aiOpenFor = tab.session.sessionId)}
+          on:aiFiles={() => (aiOpenFor = '')}
         />
       {:else if tab.kind === 'local'}
         <LocalTerminalView

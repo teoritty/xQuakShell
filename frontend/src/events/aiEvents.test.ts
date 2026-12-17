@@ -5,7 +5,8 @@ import { setGateway, setRuntime } from '../backend/context';
 import { createFakeGateway } from '../backend/fakeGateway';
 import type { RuntimeGateway } from '../backend/gateway';
 import { subscribeToEvents } from './subscribe';
-import { aiTranscripts, dropAITranscript } from '../stores/aiChatState';
+import { aiTranscripts, dropAITranscript, ensureAIChatId, startNewAIChat } from '../stores/aiChatState';
+import { aiHomeOpen, handoverAIHomeTo } from '../stores/aiHomeState';
 import { pendingAIConfirms, enqueueAIConfirm, type AIConfirmQuestion } from '../stores/aiConfirmState';
 import type { AIChatEvent } from '../lib/ai/chatState';
 import { get } from 'svelte/store';
@@ -87,9 +88,38 @@ function run() {
   enqueueAIConfirm({ requestId: 'ai-req3', sessionId: '', tool: 'exec', argsText: '', door: 'chat', targetLabel: '' });
   assert(get(pendingAIConfirms).every((q) => q.requestId !== 'ai-req3'), 'a question with no session is not queued');
 
-  // Dropping a chat forgets it: the id is minted per panel mount and never returns.
+  // Dropping a chat releases its rendered rows; the id is still remembered for the session, so
+  // this is only ever called when New chat replaces the id, never on panel unmount.
   dropAITranscript('ai-s2-other');
-  assert(transcript('ai-s2-other') === undefined, 'a closed panel releases its transcript');
+  assert(transcript('ai-s2-other') === undefined, 'a replaced chat releases its transcript');
+
+  // The chat id is per session, not per mount: collapsing the panel to use the file manager and
+  // coming back must land in the same conversation, and only New chat starts a different one.
+  const first = ensureAIChatId('s-9');
+  assert(ensureAIChatId('s-9') === first, 'a remounted panel gets the same id back');
+  assert(ensureAIChatId('s-10') !== first, 'each session has its own id');
+  chat({ chatId: first, kind: 'start', detail: 'hello' });
+  assert(!!transcript(first), 'the conversation lives under the session id');
+  const next = startNewAIChat('s-9');
+  assert(next !== first, 'New chat mints a fresh id');
+  assert(transcript(first) === undefined, 'and the old conversation stops rendering');
+  assert(ensureAIChatId('s-9') === next, 'the session points at the new id from here on');
+
+  // The home dock door stands with no session binding: the empty key is its id, and the same
+  // ensure-returns-the-same-id rule that keeps a session panel from resetting covers it too.
+  const home = ensureAIChatId('');
+  assert(ensureAIChatId('') === home, 'the window-less dock gets the same id back on remount');
+  assert(home !== first && home !== next, 'the home dock id belongs to no session chat');
+
+  // Handover: connecting while the dock is open moves the conversation into the new session's
+  // panel - same id, same transcript - and the dock closes. A second session never steals it.
+  aiHomeOpen.set(true);
+  chat({ chatId: home, kind: 'start', detail: 'asked from the home dock' });
+  assert(handoverAIHomeTo('s-11') === true, 'the appearing session takes the open dock over');
+  assert(get(aiHomeOpen) === false, 'and the dock closes: the chat moved, it was not copied');
+  assert(ensureAIChatId('s-11') === home, 'the session window adopts the home chat id');
+  assert(!!transcript(home), 'the conversation continues under the same id');
+  assert(handoverAIHomeTo('s-12') === false, 'no later session takes the chat a second time');
 
   console.log('aiEvents.test.ts passed');
 }
