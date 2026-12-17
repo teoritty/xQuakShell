@@ -143,6 +143,14 @@ assert(/padding-right:/.test(composer), 'the textarea reserves room so typed tex
 // lives - leaving `resize: vertical` would leave a control under the button that the user can
 // only half-grab. The chat box grows by its own rows/min-height, not by dragging.
 assert(/resize:\s*none/.test(composer), 'the chat box drops the native resize handle: the button owns that corner');
+// The button is positioned against the .field box, so the textarea has to fill that box. When the
+// field wrapper lost its flex stretch the textarea fell back to the browser's default width and the
+// button sat stranded at the box edge - a gap that reads as oversized padding, invisible to a test
+// that only checks that the button is inside .field.
+assert(
+  /\.field\s*\{[^}]*display:\s*flex/.test(composer),
+  'the .field box stretches the textarea, or the in-field button no longer hugs the text it guards'
+);
 
 // The thinking cue and the scroll rules. The cue needs the busy flag handed down - nothing inside
 // the transcript can tell a send still awaiting its first token from one that died - and it must be

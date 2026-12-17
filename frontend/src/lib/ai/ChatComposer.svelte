@@ -86,6 +86,11 @@
   /* The global form rules already size and skin the field; a chat box only needs to grow. */
   .field {
     position: relative;
+    /* The textarea used to be a stretched flex child of the composer; inside a plain block
+       .field it would collapse to the browser's default width, stranding the button far from
+       the text. Restore the stretch here. */
+    display: flex;
+    flex-direction: column;
   }
   textarea {
     /* The in-field button owns the bottom-right corner, which is where the native resize grip
@@ -96,17 +101,17 @@
     font-family: var(--font-ui);
     /* The button floats over the bottom-right corner of the box; the padding is what keeps typed
        text clear of it - a textarea cannot wrap lines around an element, so the text stops short. */
-    padding-right: 40px;
+    padding-right: 36px;
   }
   .field-btn {
     position: absolute;
-    right: 8px;
-    bottom: 8px;
+    right: 6px;
+    bottom: 6px;
     display: inline-flex;
     align-items: center;
     justify-content: center;
-    width: 28px;
-    height: 28px;
+    width: 26px;
+    height: 26px;
     padding: 0;
     border: 1px solid var(--border-color);
     border-radius: 6px;
