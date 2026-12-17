@@ -34,6 +34,7 @@ type mcpBrokerOps interface {
 	Download(ctx context.Context, o domain.AIOrigin, sessionID, remotePath string) (string, error)
 	OpenSession(ctx context.Context, o domain.AIOrigin, connectionID string) (string, error)
 	CloseSession(ctx context.Context, o domain.AIOrigin, sessionID string) error
+	ListConnections(ctx context.Context) ([]domain.AISavedConnection, error)
 }
 
 // mcpSettingsReader is the settings read the door needs for exactly one thing: refusing a tool
@@ -157,6 +158,9 @@ func (m *AIMCP) callTool(ctx context.Context, hello domain.AIMCPHello, req domai
 	case aiToolListTargets:
 		targets, err := m.broker.ListTargets(ctx, o)
 		return mcpPayloadOrError(err, func() any { return map[string]any{"targets": targets} })
+	case aiToolListConnections:
+		conns, err := m.broker.ListConnections(ctx)
+		return mcpPayloadOrError(err, func() any { return map[string]any{"connections": conns} })
 	case aiToolExec:
 		res, err := m.broker.Exec(ctx, o, args.SessionID, args.Command)
 		return mcpPayloadOrError(err, func() any { return map[string]any{"result": res} })

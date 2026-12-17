@@ -57,6 +57,10 @@ func (b *roundTripBroker) CloseSession(_ context.Context, _ domain.AIOrigin, _ s
 	return nil
 }
 
+func (b *roundTripBroker) ListConnections(_ context.Context) ([]domain.AISavedConnection, error) {
+	return []domain.AISavedConnection{{ConnectionID: "c-9", Name: "db-01"}}, nil
+}
+
 type openSettings struct{}
 
 func (openSettings) GetSettings() (domain.AppSettings, error) { return domain.AppSettings{}, nil }

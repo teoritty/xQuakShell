@@ -33,6 +33,18 @@ type AITarget struct {
 	Open           bool
 }
 
+// AISavedConnection is one row of the saved-connection listing an AI door reads before it can
+// name one to open: id, label and address - the same facts the sidebar itself draws, and nothing
+// credential-shaped. Connection carries credential references and plugin fields whose contents a
+// save may have put there; this row cannot carry either, because it rides into the provider's
+// context.
+type AISavedConnection struct {
+	ConnectionID string `json:"connectionId"`
+	Name         string `json:"name"`
+	Host         string `json:"host"`
+	Protocol     string `json:"protocol"`
+}
+
 // AIExecResult carries a failing command's output as well as its exit code. A non-zero exit is the
 // ordinary case for an agent, not an error to be collapsed into an empty string, and Truncated says
 // so explicitly when the output was cut at the cap rather than ending on its own.
@@ -100,6 +112,13 @@ var ErrAINewConnectionsDisabled = errors.New("AI may not open new connections; e
 // Auto-trust is never available, and an interactive host-key prompt with nobody at a keyboard is a
 // stall rather than a boundary, so the verification has to have happened in a normal session first.
 var ErrAIHostKeyUnknown = errors.New("host key is not known yet; connect once manually first")
+
+// ErrAIChannelUnavailable refuses exec, the file tools and their kind on a session whose protocol
+// never had such a channel - an RDP embed session has a picture of a desktop, not a shell or an SFTP
+// subsystem. The session layer reports a missing channel as "session not found", which for a live
+// session tells the model the tab vanished; it then closes and reopens the tab and fails again,
+// exactly the loop a truthful refusal is meant to stop.
+var ErrAIChannelUnavailable = errors.New("this session's protocol has no command or file channel")
 
 // ErrAITargetNotAllowed is the scope refusal: the session belongs to someone else's window, or to no
 // window this door is bound to. It answers the same way whatever the target was, so ids cannot be

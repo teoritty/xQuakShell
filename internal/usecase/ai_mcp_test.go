@@ -75,6 +75,11 @@ func (f *fakeMCPBroker) CloseSession(_ context.Context, _ domain.AIOrigin, _ str
 	return f.genericErr
 }
 
+func (f *fakeMCPBroker) ListConnections(_ context.Context) ([]domain.AISavedConnection, error) {
+	f.called(aiToolListConnections)
+	return nil, f.genericErr
+}
+
 // fakeMCPLockedSettings answers like the settings service does with a locked vault: one error for
 // every read, so the door's vault-locked branch is driven by the real sentinel rather than by a
 // type only the test constructs.

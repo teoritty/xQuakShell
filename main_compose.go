@@ -146,8 +146,9 @@ func composeApp() *App {
 	// The audit sink is minted here rather than carried out of the plugin runtime: a
 	// PluginAuditWriter is a formatter over the audit repository and holds nothing else, so a
 	// second one writing to the same log is the same sink, not a second one.
+	peerTrustRepo := persistence.NewPeerTrustRepo(vaultRepo)
 	pluginRuntime.wirePeerTrust(api, usecase.NewPeerTrustService(
-		persistence.NewPeerTrustRepo(vaultRepo),
+		peerTrustRepo,
 		api.Sessions(),
 		pluginRuntime.protocolLookup(),
 	), usecase.NewPluginAuditWriter(auditLogRepo).PeerTrustFunc())
@@ -158,8 +159,16 @@ func composeApp() *App {
 	wirePluginDataSync(api, pluginRuntime, portableData, vaultRepo, vaultDir)
 	// AI last: the broker is built over the services the ones above already wired, and it reaches
 	// none of the plugin runtime - a plugin cannot start an agent any more than it can start a
-	// local shell.
-	composeAI(api, knownHostsRepo, auditLogRepo, vaultDir)
+	// local shell. The one read-only exception is the peer trust store and the protocol registry,
+	// which an AI open consults to ask whether the user already verified this RDP-class peer; the
+	// broker reads those verdicts, it never writes them, and no plugin is callable through it.
+	var aiPeer *aiPeerTrust
+	if pluginRuntime.manager != nil {
+		if reg := pluginRuntime.manager.Registry(); reg != nil {
+			aiPeer = &aiPeerTrust{repo: peerTrustRepo, scopes: reg}
+		}
+	}
+	composeAI(api, knownHostsRepo, aiPeer, auditLogRepo, vaultDir)
 
 	app := &App{api: api, plugins: pluginRuntime}
 	wireDetachedWindows(app)

@@ -36,7 +36,10 @@ type aiAuditWriter interface {
 // reached through a missing wire instead of through a setting.
 //
 // KnownHosts answers whether a host key has already been verified, so that an AI-originated connect is
-// never the first thing that sees a key. Connections is the read of one saved connection's address -
+// never the first thing that sees a key. PeerTrust is the same question for the protocols a plugin
+// connector owns (RDP and friends), whose trust lives in the vault's peer trust store rather than in
+// an OpenSSH known_hosts line; an unwired one refuses a non-SSH open, because the missing wire must
+// not read as a verdict either. Connections is the read of one saved connection's address -
 // *VaultService satisfies it - and DataDir with Staging is where the download staging tree lives; the
 // mode of that tree is the adapter's promise, not this package's.
 type AIBrokerConfig struct {
@@ -47,6 +50,7 @@ type AIBrokerConfig struct {
 	Confirm     *AIConfirmPrompts
 	ConfirmUI   AIConfirmUI
 	KnownHosts  knownHostKeys
+	PeerTrust   peerTrustGate
 	Connections aiConnectionReader
 	Staging     aiStagingStore
 	DataDir     string
@@ -63,6 +67,7 @@ type AIBroker struct {
 	confirm     *AIConfirmPrompts
 	confirmUI   AIConfirmUI
 	knownHosts  knownHostKeys
+	peerTrust   peerTrustGate
 	connections aiConnectionReader
 	staging     aiStagingStore
 	dataDir     string
@@ -77,6 +82,7 @@ func NewAIBroker(cfg AIBrokerConfig) *AIBroker {
 		confirm:     cfg.Confirm,
 		confirmUI:   cfg.ConfirmUI,
 		knownHosts:  cfg.KnownHosts,
+		peerTrust:   cfg.PeerTrust,
 		connections: cfg.Connections,
 		staging:     cfg.Staging,
 		dataDir:     cfg.DataDir,

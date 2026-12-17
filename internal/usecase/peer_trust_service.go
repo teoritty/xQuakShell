@@ -221,13 +221,26 @@ func (s *PeerTrustService) subjectFor(ctx context.Context, sessionID string) (st
 	if err != nil {
 		return "", err
 	}
+	subject, err := PeerTrustSubject(&conn, s.lookup)
+	if err != nil {
+		return "", fmt.Errorf("session %s: %w", sessionID, err)
+	}
+	return subject, nil
+}
+
+// PeerTrustSubject derives the trust subject from a connection record: the host:port the connector
+// is actually sent to. Exported because the AI open gate must ask the question the human's connect
+// already answered, and a second copy of this rule would let the two drift - trust recorded against
+// one address and looked up under another reads to the user as the application forgetting a peer
+// they confirmed.
+func PeerTrustSubject(conn *domain.Connection, lookup domain.ConnectionProtocolLookup) (string, error) {
 	host := strings.TrimSpace(conn.Host)
 	if host == "" {
-		return "", fmt.Errorf("session %s: connection has no host", sessionID)
+		return "", fmt.Errorf("connection has no host")
 	}
-	port := conn.EffectivePort(s.lookup)
+	port := conn.EffectivePort(lookup)
 	if port <= 0 || port > 65535 {
-		return "", fmt.Errorf("session %s: connection has no usable port", sessionID)
+		return "", fmt.Errorf("connection has no usable port")
 	}
 	return net.JoinHostPort(host, strconv.Itoa(port)), nil
 }

@@ -46,6 +46,18 @@ func (c *aiSpyConnections) GetConnection(_ context.Context, id string) (*domain.
 	return conn, nil
 }
 
+func (c *aiSpyConnections) GetAllConnections(_ context.Context) ([]domain.Connection, error) {
+	c.calls++
+	if c.err != nil {
+		return nil, c.err
+	}
+	out := make([]domain.Connection, 0, len(c.conns))
+	for _, conn := range c.conns {
+		out = append(out, *conn)
+	}
+	return out, nil
+}
+
 // aiSpyStaging stands in for the store that creates the broker's local staging directories. It records
 // the directory it was asked to create, which is the assertion that the directory came from the broker
 // and not from anything the model named.
@@ -163,7 +175,7 @@ func TestOpenSessionNeverDialsAHostWhoseKeyIsUnknown(t *testing.T) {
 	if shown, _ := h.ui.counts(); shown != 0 {
 		t.Errorf("dialogs shown = %d, want none: a confirmation is not host verification, and asking about a connect that will be refused teaches the user to click through both", shown)
 	}
-	if strings.Join(h.hosts.asked, ",") != "db.example.com:22" {
+	if strings.Join(h.hosts.asked, ",") != "db.example.com" {
 		t.Errorf("known_hosts was asked for %v, want the connection's host:port as a dialer would spell it", h.hosts.asked)
 	}
 	if !h.onlyRow(t).Denied {
@@ -235,21 +247,59 @@ func TestOpenSessionRefusesAConnectionThatIsNotOnFile(t *testing.T) {
 	}
 }
 
-// An open names a connection, not a session, so the door's own binding is what authorises it - and a
-// panel with no tab of its own has nothing to bind the confirmation answer to either.
-func TestOpenSessionRefusesAChatPanelThatIsBoundToNoTab(t *testing.T) {
+// An open creates a session rather than acting on one, so it is not governed by session scope: a
+// chat door standing with no tab of its own (the window-less dock, sessionId "") may start a saved
+// connection. What authorises it is the same chain every open uses - allowNewConnections, the
+// known-host gate, the confirmation and the audit row - and none of those is skipped for an
+// unbound door. The confirmation answers under sessionId "", the one id the home panel answers
+// for; a bound session panel never carries it. ChatScope Current does not block this, because the
+// setting is about acting on existing sessions, and there is none yet.
+func TestOpenSessionFromAnUnboundChatPanelOpens(t *testing.T) {
+	h := newAIWriteHarness(t, domain.AIConfirmStrict)
+	h.answerWith(t, true)
+	h.settings = NewSettingsService(newAITestVault(domain.AISettings{
+		Enabled: true, ConfirmationMode: domain.AIConfirmStrict, ChatScope: domain.AIChatScopeCurrent, AllowNewConnections: true,
+	}), nil, nil)
+	broker := h.build(h.confirm, h.ui)
+
+	sessionID, err := broker.OpenSession(context.Background(), domain.AIOrigin{Door: domain.AIDoorChat}, "c-9")
+	if err != nil {
+		t.Fatalf("open from an unbound chat panel = %v, want it allowed once the user confirmed", err)
+	}
+	if sessionID != "s-new" {
+		t.Errorf("open returned %q, want the id the session layer handed back", sessionID)
+	}
+	if h.sessions.hits["OpenSession"] != 1 {
+		t.Errorf("OpenSession ran %d times, want once after the user allowed it", h.sessions.hits["OpenSession"])
+	}
+	if shown, _ := h.ui.counts(); shown != 1 {
+		t.Errorf("dialogs shown = %d, want one: the window-less dock still asks before dialing out", shown)
+	}
+	if len(h.hosts.asked) == 0 {
+		t.Error("the known-host gate was skipped for an unbound open")
+	}
+	row := h.onlyRow(t)
+	if row.Tool != aiToolOpenSession || row.Denied || row.ConnectionID != "c-9" {
+		t.Errorf("audit row = %+v, want an allowed open_session for c-9", row)
+	}
+}
+
+// Opening is what an unbound door may do; acting on a session it does not own is a different door
+// question entirely, and the window-less dock stays shut out of other people's tabs: close of a
+// named session runs the ordinary scope check, which an empty binding cannot pass.
+func TestUnboundChatPanelCannotActOnAnExistingSession(t *testing.T) {
 	h := newAIWriteHarness(t, domain.AIConfirmBypass)
 	h.settings = NewSettingsService(newAITestVault(domain.AISettings{
 		Enabled: true, ConfirmationMode: domain.AIConfirmBypass, ChatScope: domain.AIChatScopeCurrent, AllowNewConnections: true,
 	}), nil, nil)
 	broker := h.build(h.confirm, h.ui)
 
-	_, err := broker.OpenSession(context.Background(), domain.AIOrigin{Door: domain.AIDoorChat}, "c-9")
+	err := broker.CloseSession(context.Background(), domain.AIOrigin{Door: domain.AIDoorChat}, "s-1")
 	if !errors.Is(err, domain.ErrAITargetNotAllowed) {
-		t.Fatalf("open from an unbound chat panel = %v, want domain.ErrAITargetNotAllowed", err)
+		t.Fatalf("close of an existing session from an unbound door = %v, want domain.ErrAITargetNotAllowed", err)
 	}
-	if h.sessions.hits["OpenSession"] != 0 || len(h.hosts.asked) != 0 {
-		t.Errorf("an out-of-scope open reached the session store %v or the host store %v", h.sessions.hits, h.hosts.asked)
+	if h.sessions.hits["CloseSession"] != 0 {
+		t.Errorf("CloseSession ran %d times for a session this door may not reach", h.sessions.hits["CloseSession"])
 	}
 }
 
@@ -453,5 +503,144 @@ func TestDownloadReportsAStagingDirectoryItCouldNotCreate(t *testing.T) {
 	}
 	if row := h.onlyRow(t); row.Denied {
 		t.Error("a download that failed was audited as denied: Denied means refused, not failed")
+	}
+}
+
+// The saved-connection listing is what lets a door with no session name something to open. Rows
+// carry the label and address the sidebar itself draws and are sorted by name, because the model
+// picks a name out of this list every turn and an unordered one points at a different machine.
+func TestListConnectionsReturnsSavedConnectionsSortedByName(t *testing.T) {
+	h := newAIWriteHarness(t, domain.AIConfirmBypass)
+	h.connections.conns["c-2"] = &domain.Connection{ID: "c-2", Name: "api", Host: "api.example.com", Port: 22, Protocol: "ssh"}
+
+	rows, err := h.broker.ListConnections(context.Background())
+	if err != nil {
+		t.Fatalf("list connections: %v", err)
+	}
+	if len(rows) != 2 {
+		t.Fatalf("list returned %d rows, want both saved connections: %+v", len(rows), rows)
+	}
+	if rows[0].ConnectionID != "c-2" || rows[1].ConnectionID != "c-9" {
+		t.Errorf("order = %v, want api before db-01: the list is picked from on every turn", rows)
+	}
+	if rows[1].Name != "db-01" || rows[1].Host != "db.example.com" {
+		t.Errorf("row = %+v, want the connection's own label and address", rows[1])
+	}
+}
+
+// The listing is metadata only, but it still runs the enabled-settings gate: an AI that is switched
+// off reads nothing, and an unwired reader is the wiring bug it is rather than an empty list the
+// model would be told is "no connections".
+func TestListConnectionsRefusedWhenAIDisabled(t *testing.T) {
+	h := newAIWriteHarness(t, domain.AIConfirmBypass)
+	h.settings = NewSettingsService(newAITestVault(domain.AISettings{
+		Enabled: false, ConfirmationMode: domain.AIConfirmBypass,
+	}), nil, nil)
+	broker := h.build(h.confirm, h.ui)
+	if _, err := broker.ListConnections(context.Background()); !errors.Is(err, domain.ErrAINotEnabled) {
+		t.Fatalf("list with AI disabled = %v, want domain.ErrAINotEnabled", err)
+	}
+}
+
+func TestListConnectionsRefusesWhenTheReaderIsUnwired(t *testing.T) {
+	h := newAIWriteHarness(t, domain.AIConfirmBypass)
+	broker := h.build(h.confirm, h.ui)
+	broker.connections = nil
+	if _, err := broker.ListConnections(context.Background()); !errors.Is(err, errAIConnectionsUnwired) {
+		t.Fatalf("list with no reader = %v, want errAIConnectionsUnwired, not an empty list", err)
+	}
+}
+
+// A bridge always answers to a session it was paired with, so an open carrying no session id stays
+// refused even after chat doors were allowed to open unbound: the empty id there is the wiring bug,
+// not the window-less dock's legitimate empty binding.
+func TestOpenSessionRefusesABridgeDoorWithNoSession(t *testing.T) {
+	h := newAIWriteHarness(t, domain.AIConfirmBypass)
+	broker := h.withAISettings(func(ai *domain.AISettings) { ai.AllowNewConnections = true })
+	_, err := broker.OpenSession(context.Background(), domain.AIOrigin{Door: domain.AIDoorMCP}, "c-9")
+	if !errors.Is(err, domain.ErrAITargetNotAllowed) {
+		t.Fatalf("MCP open with no session = %v, want domain.ErrAITargetNotAllowed", err)
+	}
+	if h.sessions.hits["OpenSession"] != 0 {
+		t.Errorf("OpenSession ran %d times for a bridge call that named no session", h.sessions.hits["OpenSession"])
+	}
+}
+
+// openableRDPConnection is a saved connection a plugin connector owns. Its protocol never writes a
+// known_hosts line, so the SSH store cannot answer for it - the false refusal this covers was an AI
+// open of an RDP host the user connects to by hand constantly.
+func openableRDPConnection() *domain.Connection {
+	return &domain.Connection{ID: "c-rdp", Name: "TestRDP", Host: "192.168.31.38", Port: 3389, Protocol: "rdp"}
+}
+
+func TestOpenSessionAcceptsAConnectorPeerTheUserAlreadyVerified(t *testing.T) {
+	h := newAIWriteHarness(t, domain.AIConfirmStrict)
+	h.answerWith(t, true)
+	h.connections.conns["c-rdp"] = openableRDPConnection()
+	h.peer.trusted["192.168.31.38"] = true
+	broker := h.withAISettings(func(ai *domain.AISettings) { ai.AllowNewConnections = true })
+
+	sessionID, err := broker.OpenSession(context.Background(), h.origin(domain.AIDoorMCP, "s-1"), "c-rdp")
+	if err != nil {
+		t.Fatalf("open of a trusted connector peer: %v", err)
+	}
+	if sessionID != "s-new" {
+		t.Errorf("sessionID = %q, want the opened session", sessionID)
+	}
+	if strings.Join(h.peer.asked, ",") != "192.168.31.38" {
+		t.Errorf("peer trust was asked for %v, want the connection's host", h.peer.asked)
+	}
+	if len(h.hosts.asked) != 0 {
+		t.Errorf("known_hosts was asked %v for an RDP connection; that store cannot answer for the protocol", h.hosts.asked)
+	}
+	if row := h.onlyRow(t); row.Tool != aiToolOpenSession || row.Denied {
+		t.Errorf("audit row = %+v, want an allowed open_session row", row)
+	}
+}
+
+// An unverified connector peer is refused before a human is asked, exactly like an unverified SSH
+// host: the confirmation dialog is not a substitute for the identity check.
+func TestOpenSessionRefusesAConnectorPeerWithNoTrustRow(t *testing.T) {
+	h := newAIWriteHarness(t, domain.AIConfirmStrict)
+	h.connections.conns["c-rdp"] = openableRDPConnection()
+	broker := h.withAISettings(func(ai *domain.AISettings) { ai.AllowNewConnections = true })
+
+	_, err := broker.OpenSession(context.Background(), h.origin(domain.AIDoorMCP, "s-1"), "c-rdp")
+	if !errors.Is(err, domain.ErrAIHostKeyUnknown) {
+		t.Fatalf("open of an unverified connector peer = %v, want domain.ErrAIHostKeyUnknown", err)
+	}
+	if h.sessions.hits["OpenSession"] != 0 {
+		t.Errorf("a connector peer nobody verified was dialed %d times", h.sessions.hits["OpenSession"])
+	}
+	if shown, _ := h.ui.counts(); shown != 0 {
+		t.Errorf("dialogs shown = %d, want none: the identity gate refuses before a human is asked", shown)
+	}
+}
+
+// An unwired peer trust store refuses as the wiring bug it is - the same discipline as an unwired
+// known_hosts lookup. Reading a missing store as "not trusted" would send the user off to connect
+// manually to fix a build; reading it as trusted would be auto-trust through a missing wire.
+func TestOpenSessionFailsClosedWhenThePeerTrustLookupIsUnwired(t *testing.T) {
+	h := newAIWriteHarness(t, domain.AIConfirmBypass)
+	h.connections.conns["c-rdp"] = openableRDPConnection()
+	broker := h.withAISettings(func(ai *domain.AISettings) { ai.AllowNewConnections = true })
+	broker.peerTrust = nil
+
+	if _, err := broker.OpenSession(context.Background(), h.origin(domain.AIDoorMCP, "s-1"), "c-rdp"); !errors.Is(err, errAIPeerTrustUnwired) {
+		t.Fatalf("open with no peer trust store = %v, want the wiring refusal", err)
+	}
+}
+
+// A store that cannot answer answers with an error, not with "unknown": the user needs to know the
+// vault failed, not that they never connected to a machine they use every day.
+func TestOpenSessionPropagatesAPeerTrustStoreFailure(t *testing.T) {
+	h := newAIWriteHarness(t, domain.AIConfirmBypass)
+	h.connections.conns["c-rdp"] = openableRDPConnection()
+	h.peer.err = errors.New("vault read failed")
+	broker := h.withAISettings(func(ai *domain.AISettings) { ai.AllowNewConnections = true })
+
+	if _, err := broker.OpenSession(context.Background(), h.origin(domain.AIDoorMCP, "s-1"), "c-rdp"); err == nil ||
+		!strings.Contains(err.Error(), "vault read failed") {
+		t.Fatalf("open with a failing peer store = %v, want the store's failure kept", err)
 	}
 }

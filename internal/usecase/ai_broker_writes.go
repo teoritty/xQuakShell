@@ -57,6 +57,11 @@ type aiToolCall struct {
 	// open_session is that call: the tab it is about does not exist yet, so the only name worth
 	// showing the user is the saved connection's.
 	targetLabel string
+	// needsChannel marks the calls that act through the SSH command and file channels. The gate that
+	// reads it refuses a connector protocol (RDP and friends) before the user is asked anything:
+	// there is no channel to run the command on, and a dialog would promise an action that cannot
+	// exist. close_session is not such a call - ending a desktop tab works whatever protocol owns it.
+	needsChannel bool
 }
 
 // refuse writes the row for a call that never reached its service and returns the reason to the
@@ -90,7 +95,29 @@ func (b *AIBroker) authorize(ctx context.Context, call aiToolCall, cls domain.AI
 		op.Verdict = domain.AIVerdictDeny
 		return op, b.refuse(op, "AI is not available", err)
 	}
+	if call.needsChannel {
+		if err := b.channelGate(call.sessionID); err != nil {
+			op.Verdict = domain.AIVerdictDeny
+			return op, b.refuse(op, "the target protocol has no command or file channel", err)
+		}
+	}
 	return b.confirmStep(ctx, call, op, ai)
+}
+
+// channelGate asks whether the target session's protocol has the SSH command and file channels at
+// all. A connector protocol - RDP, anything a plugin session bridge owns - has neither, and the
+// session layer answers a missing channel with "session not found": for a live desktop tab that
+// sentence is false, and a model that believes it spends its turns closing the session, reopening
+// it and failing again. Refusing by protocol says what is actually true and ends the loop.
+func (b *AIBroker) channelGate(sessionID string) error {
+	info, err := b.sessions.GetState(sessionID)
+	if err != nil {
+		return err
+	}
+	if p := info.Protocol; p != "" && p != domain.ProtocolSSH {
+		return domain.ErrAIChannelUnavailable
+	}
+	return nil
 }
 
 // confirmStep applies the class policy for the user's confirmation mode and, when the policy puts the
@@ -151,7 +178,7 @@ func (b *AIBroker) sessionLabel(sessionID string) string {
 // no error is invented for them. Turning a failed command into an error tells the model the command
 // produced nothing, and the user watches it retry the same failing command with no idea why.
 func (b *AIBroker) Exec(ctx context.Context, o domain.AIOrigin, sessionID, command string) (domain.AIExecResult, error) {
-	op, err := b.authorize(ctx, aiToolCall{origin: o, sessionID: sessionID, tool: aiToolExec, argsText: command}, domain.AIOpWrite)
+	op, err := b.authorize(ctx, aiToolCall{origin: o, sessionID: sessionID, tool: aiToolExec, argsText: command, needsChannel: true}, domain.AIOpWrite)
 	if err != nil {
 		return domain.AIExecResult{}, err
 	}
@@ -167,7 +194,7 @@ func (b *AIBroker) Exec(ctx context.Context, o domain.AIOrigin, sessionID, comma
 // mode: this is how the model finds out what is there, and a dialog per listing trains the user to
 // click through questions they never actually read.
 func (b *AIBroker) RemoteList(ctx context.Context, o domain.AIOrigin, sessionID, remotePath string) ([]domain.RemoteNode, error) {
-	op, err := b.authorize(ctx, aiToolCall{origin: o, sessionID: sessionID, tool: aiToolRemoteList, argsText: remotePath}, domain.AIOpRead)
+	op, err := b.authorize(ctx, aiToolCall{origin: o, sessionID: sessionID, tool: aiToolRemoteList, argsText: remotePath, needsChannel: true}, domain.AIOpRead)
 	if err != nil {
 		return nil, err
 	}
@@ -187,7 +214,7 @@ func (b *AIBroker) RemoteList(ctx context.Context, o domain.AIOrigin, sessionID,
 // RemoteRead returns a remote file's contents up to the read cap. The cap is passed to the filesystem
 // port rather than checked afterwards, because the cost being bounded is the read itself.
 func (b *AIBroker) RemoteRead(ctx context.Context, o domain.AIOrigin, sessionID, remotePath string) ([]byte, error) {
-	op, err := b.authorize(ctx, aiToolCall{origin: o, sessionID: sessionID, tool: aiToolRemoteRead, argsText: remotePath}, domain.AIOpRead)
+	op, err := b.authorize(ctx, aiToolCall{origin: o, sessionID: sessionID, tool: aiToolRemoteRead, argsText: remotePath, needsChannel: true}, domain.AIOpRead)
 	if err != nil {
 		return nil, err
 	}
@@ -220,6 +247,9 @@ func (b *AIBroker) Upload(ctx context.Context, o domain.AIOrigin, sessionID, loc
 	local, err := checkLocalRoot(doorLocalRoot(o, ai), localPath)
 	if err != nil {
 		return b.refuse(op, "the local path leaves the directory this door stands on", err)
+	}
+	if err := b.channelGate(sessionID); err != nil {
+		return b.refuse(op, "the target protocol has no command or file channel", err)
 	}
 	if op, err = b.confirmStep(ctx, call, op, ai); err != nil {
 		return err
@@ -256,6 +286,9 @@ func (b *AIBroker) Download(ctx context.Context, o domain.AIOrigin, sessionID, r
 			detail = "the AI staging directory is not wired"
 		}
 		return "", b.refuse(op, detail, err)
+	}
+	if err := b.channelGate(sessionID); err != nil {
+		return "", b.refuse(op, "the target protocol has no command or file channel", err)
 	}
 	if op, err = b.confirmStep(ctx, call, op, ai); err != nil {
 		return "", err

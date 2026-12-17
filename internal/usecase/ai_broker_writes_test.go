@@ -105,6 +105,7 @@ type aiWriteHarness struct {
 	ui          *aiSpyConfirmUI
 	confirm     *AIConfirmPrompts
 	hosts       *aiSpyKnownHosts
+	peer        *aiSpyPeerTrust
 	connections *aiSpyConnections
 	staging     *aiSpyStaging
 	vault       *aiTestVault
@@ -115,12 +116,18 @@ type aiWriteHarness struct {
 func newAIWriteHarness(t *testing.T, mode string) *aiWriteHarness {
 	t.Helper()
 	h := &aiWriteHarness{
-		fs:          &aiSpyRemoteFS{nodes: []domain.RemoteNode{{Path: "/srv/app.log", Name: "app.log"}}},
-		transfers:   &aiSpyTransfers{},
-		audit:       &aiSpyAudit{},
-		ui:          &aiSpyConfirmUI{},
-		confirm:     &AIConfirmPrompts{Timeout: 5 * time.Second},
-		hosts:       &aiSpyKnownHosts{known: map[string]bool{"db.example.com:22": true}},
+		fs:        &aiSpyRemoteFS{nodes: []domain.RemoteNode{{Path: "/srv/app.log", Name: "app.log"}}},
+		transfers: &aiSpyTransfers{},
+		audit:     &aiSpyAudit{},
+		ui:        &aiSpyConfirmUI{},
+		confirm:   &AIConfirmPrompts{Timeout: 5 * time.Second},
+		// Port 22 is stored and looked up as the bare host (infra/ssh normalizeHostPort), so the
+		// fake store keys it that way - keying it "host:22" is the spelling bug this harness used
+		// to hide.
+		hosts: &aiSpyKnownHosts{known: map[string]bool{"db.example.com": true}},
+		// The connector-protocol half of the identity gate, keyed by host: the RDP-class
+		// connections in the tests below get their trust row here, not in hosts.
+		peer:        &aiSpyPeerTrust{trusted: map[string]bool{}},
 		connections: &aiSpyConnections{conns: map[string]*domain.Connection{"c-9": openableConnection()}},
 		staging:     &aiSpyStaging{},
 		root:        t.TempDir(),
@@ -146,7 +153,7 @@ func newAIWriteHarness(t *testing.T, mode string) *aiWriteHarness {
 // a broker whose dialog is missing is a wiring state the composition root can reach, and the tools
 // have to refuse rather than run unconfirmed.
 func (h *aiWriteHarness) build(confirm *AIConfirmPrompts, ui AIConfirmUI) *AIBroker {
-	return NewAIBroker(AIBrokerConfig{
+	cfg := AIBrokerConfig{
 		Settings:    h.settings,
 		Sessions:    h.sessions,
 		Audit:       h.audit,
@@ -157,7 +164,76 @@ func (h *aiWriteHarness) build(confirm *AIConfirmPrompts, ui AIConfirmUI) *AIBro
 		Connections: h.connections,
 		Staging:     h.staging,
 		DataDir:     h.dataDir,
+	}
+	// The same typed-nil discipline as the composition root: a nil spy in the interface field would
+	// pass the broker's presence check and panic, and the unwired state is a case tests assert.
+	if h.peer != nil {
+		cfg.PeerTrust = h.peer
+	}
+	return NewAIBroker(cfg)
+}
+
+// addConnectorSession puts a live RDP session in front of the broker: a desktop tab with no shell
+// and no SFTP behind it, which is what the connector tools must refuse honestly.
+func (h *aiWriteHarness) addConnectorSession() {
+	h.sessions.sessions = append(h.sessions.sessions, domain.ConnectionSession{
+		SessionID: "s-rdp", ConnectionID: "c-rdp", ConnectionName: "TestRDP", Protocol: "rdp", State: domain.SessionReady,
 	})
+}
+
+// The session layer calls a missing channel "session not found". For a live desktop tab that is a
+// lie, and the model that believes it closes the session, reopens it and fails again - the retry
+// loop the honest refusal exists to stop. The refusal comes before the dialog: a confirmation would
+// promise an action the protocol cannot perform.
+func TestChannelToolsRefuseASessionWhoseProtocolHasNoChannel(t *testing.T) {
+	h := newAIWriteHarness(t, domain.AIConfirmStrict)
+	h.addConnectorSession()
+	origin := h.origin(domain.AIDoorMCP, "s-rdp")
+
+	if _, err := h.broker.Exec(context.Background(), origin, "s-rdp", "whoami"); !errors.Is(err, domain.ErrAIChannelUnavailable) {
+		t.Errorf("exec over an RDP session = %v, want domain.ErrAIChannelUnavailable", err)
+	}
+	if _, err := h.broker.RemoteList(context.Background(), origin, "s-rdp", "/"); !errors.Is(err, domain.ErrAIChannelUnavailable) {
+		t.Errorf("remote_list over an RDP session = %v, want domain.ErrAIChannelUnavailable", err)
+	}
+	if h.sessions.execCalls != 0 {
+		t.Errorf("the executor ran %d times for a protocol that has no exec channel", h.sessions.execCalls)
+	}
+	if shown, _ := h.ui.counts(); shown != 0 {
+		t.Errorf("dialogs shown = %d, want none: the protocol refusal comes before the user is asked", shown)
+	}
+}
+
+// Ending a connector session is not a channel operation - the tab exists whatever protocol owns it.
+func TestCloseSessionStillWorksOnAConnectorSession(t *testing.T) {
+	h := newAIWriteHarness(t, domain.AIConfirmStrict)
+	h.answerWith(t, true)
+	h.addConnectorSession()
+
+	if err := h.broker.CloseSession(context.Background(), h.origin(domain.AIDoorMCP, "s-rdp"), "s-rdp"); err != nil {
+		t.Fatalf("close of an RDP session: %v", err)
+	}
+	if h.sessions.hits["CloseSession"] != 1 {
+		t.Errorf("CloseSession ran %d times, want once", h.sessions.hits["CloseSession"])
+	}
+}
+
+// aiSpyPeerTrust stands for the vault's peer trust store as a connector protocol sees it: a row
+// exists for the host or it does not. It records the connection it was asked about, because the
+// claim under test is which identity the gate checks - and that it never asks known_hosts about a
+// protocol known_hosts cannot answer for.
+type aiSpyPeerTrust struct {
+	trusted map[string]bool
+	asked   []string
+	err     error
+}
+
+func (p *aiSpyPeerTrust) HasTrustedPeer(conn *domain.Connection) (bool, error) {
+	p.asked = append(p.asked, conn.Host)
+	if p.err != nil {
+		return false, p.err
+	}
+	return p.trusted[conn.Host], nil
 }
 
 // answerWith stands in for the user replying as soon as the dialog appears.

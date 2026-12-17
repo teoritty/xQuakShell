@@ -20,6 +20,8 @@ const aiToolListTargets = "list_targets"
 // be refused by policy or by the user, and that a refusal is to be relayed rather than retried.
 const aiSystemPrompt = "You are xQuakShell's assistant, working from the chat panel beside the user's SSH tabs. " +
 	"Use the tools to act on their sessions: run commands, list and read remote files, transfer files, open and close sessions. " +
+	"When no session is open yet, list_connections and open_session can start a saved connection at the user's request. " +
+	"The command and file tools act on SSH sessions only; a session of another protocol (RDP, for example) can be opened and closed but has no shell or file channel, so say that instead of retrying. " +
 	"Write actions can be refused by policy or stopped by the user at a confirmation dialog; when a tool reports a refusal, never retry it behind the user's back - tell them what was refused and why. " +
 	"Unless the user names another session, act on the session their tab points at."
 
@@ -45,6 +47,8 @@ func AIToolDefs() []domain.AIToolDef {
 		{Name: aiToolCloseSession, Description: "close an open session",
 			SchemaJSON: `{"type":"object","properties":{"sessionId":{"type":"string"}},"required":["sessionId"]}`},
 		{Name: aiToolListTargets, Description: "list the sessions this chat may act on",
+			SchemaJSON: `{"type":"object","properties":{}}`},
+		{Name: aiToolListConnections, Description: "list the connections the user has saved, to name one in open_session",
 			SchemaJSON: `{"type":"object","properties":{}}`},
 	}
 }
@@ -85,6 +89,12 @@ func (s *AIChatService) dispatchTool(ctx context.Context, o domain.AIOrigin, cal
 			return nil, err
 		}
 		return map[string]any{"targets": targets}, nil
+	case aiToolListConnections:
+		conns, err := s.broker.ListConnections(ctx)
+		if err != nil {
+			return nil, err
+		}
+		return map[string]any{"connections": conns}, nil
 	default:
 		return nil, fmt.Errorf("unknown tool %q", call.Name)
 	}
