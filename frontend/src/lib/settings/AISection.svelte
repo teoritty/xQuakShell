@@ -7,6 +7,7 @@
   // write needs the password, and an inline password here is a courtesy, never a second gate.
   import { onMount } from 'svelte';
   import SettingsSection from './SettingsSection.svelte';
+  import AIGuardrails from './AIGuardrails.svelte';
   import { t } from '../../i18n/messages';
   import type { SettingsSearchViewState } from '../settingsSearch';
   import type { AIDraftFields, SettingsDraft } from './settingsDraft';
@@ -298,6 +299,11 @@
         <input type="checkbox" bind:checked={draft.aiAllowNewConnections} disabled={busy} on:change={() => save()} />
         {$t('settings.ai.allowNewConnections')}
       </label>
+
+      <!-- Prompt and stop-list live in the policy section because they are policy: a guardrail edit
+           can cost the master password, and the re-auth block above is where that conversation
+           happens. AIGuardrails only mutates the draft and calls save back here. -->
+      <AIGuardrails {draft} {busy} apply={() => save()} />
     {/if}
   </div>
 </SettingsSection>

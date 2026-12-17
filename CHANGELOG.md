@@ -44,6 +44,16 @@ by this release either way.
 
 ### Added
 
+**AI guardrails in settings.** The AI tab gained two controls. *Extra instructions for the
+assistant* adds your own text to the assistant's system prompt — it is appended to the built-in
+instructions and can never replace them, and it is capped so no prompt silently grows on every
+turn. *Always-confirm commands* pins the worst commands (`rm -rf`, `mkfs`, writing to a device,
+shutdown…) to the confirmation dialog even when the confirmation policy is Bypass: the list is
+editable, defaults are restorable, and a test box shows which pattern catches a typed command.
+Matching runs against the command as executed, never against what the assistant writes in chat,
+so explanations stay free and the act is gated. Editing this list asks for the master password,
+like loosening the confirmation policy itself.
+
 **Detached windows.** Drag a tab — an SSH session with its file pane, a Telnet terminal, a VNC or
 RDP desktop, the local terminal, a plugin's log or console — out of the main window, and it opens
 on its own window on the other screen; the detach button on the tab and the connection tree's

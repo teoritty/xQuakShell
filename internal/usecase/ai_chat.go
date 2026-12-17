@@ -230,8 +230,21 @@ func (s *AIChatService) promptFor(chatID string) []domain.AIMessage {
 	defer s.mu.Unlock()
 	history := s.histories[chatID]
 	messages := make([]domain.AIMessage, 0, len(history)+1)
-	messages = append(messages, domain.AIMessage{Role: "system", Content: aiSystemPrompt})
+	messages = append(messages, domain.AIMessage{Role: "system", Content: systemPromptWith(s.extraSystemPrompt())})
 	return append(messages, history...)
+}
+
+// extraSystemPrompt reads the user's addition to the system prompt fresh on every turn, so an
+// edit in the settings dialog takes effect on the next model call without restarting anything.
+// A read failure degrades to the built-in prompt: the addition is a nicety, and failing the send
+// because one text field could not be fetched would punish a working chat for a settings glitch.
+// The per-turn read costs one in-memory settings fetch next to a billed provider call.
+func (s *AIChatService) extraSystemPrompt() string {
+	ai, err := s.broker.enabledSettings()
+	if err != nil {
+		return ""
+	}
+	return ai.SystemPrompt
 }
 
 func (s *AIChatService) appendHistory(chatID string, msg domain.AIMessage) {

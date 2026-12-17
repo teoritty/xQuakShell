@@ -17,16 +17,18 @@ import (
 // the section, so a caller that never went through a DTO - the MCP door, a future import - gets
 // the same defaults rather than a second, weaker rule.
 type AISettingsDTO struct {
-	Enabled              bool   `json:"enabled"`
-	Dialect              string `json:"dialect"`
-	ConfirmationMode     string `json:"confirmationMode"`
-	ChatScope            string `json:"chatScope"`
-	AllowNewConnections  bool   `json:"allowNewConnections"`
-	MCPRootEnabled       bool   `json:"mcpRootEnabled"`
-	BaseURL              string `json:"baseUrl"`
-	Model                string `json:"model"`
-	GuardModel           string `json:"guardModel"`
-	HistoryRetentionDays int    `json:"historyRetentionDays"`
+	Enabled               bool     `json:"enabled"`
+	Dialect               string   `json:"dialect"`
+	ConfirmationMode      string   `json:"confirmationMode"`
+	ChatScope             string   `json:"chatScope"`
+	AllowNewConnections   bool     `json:"allowNewConnections"`
+	MCPRootEnabled        bool     `json:"mcpRootEnabled"`
+	BaseURL               string   `json:"baseUrl"`
+	Model                 string   `json:"model"`
+	GuardModel            string   `json:"guardModel"`
+	HistoryRetentionDays  int      `json:"historyRetentionDays"`
+	SystemPrompt          string   `json:"systemPrompt"`
+	AlwaysConfirmCommands []string `json:"alwaysConfirmCommands"`
 }
 
 // AIPairingDTO is the local-harness pairing block as the settings dialog shows it.
@@ -45,16 +47,18 @@ type AIPairingDTO struct {
 
 func DTOToAISettings(dto AISettingsDTO) domain.AISettings {
 	return domain.AISettings{
-		Enabled:              dto.Enabled,
-		Dialect:              dto.Dialect,
-		ConfirmationMode:     dto.ConfirmationMode,
-		ChatScope:            dto.ChatScope,
-		AllowNewConnections:  dto.AllowNewConnections,
-		MCPRootEnabled:       dto.MCPRootEnabled,
-		BaseURL:              dto.BaseURL,
-		Model:                dto.Model,
-		GuardModel:           dto.GuardModel,
-		HistoryRetentionDays: dto.HistoryRetentionDays,
+		Enabled:               dto.Enabled,
+		Dialect:               dto.Dialect,
+		ConfirmationMode:      dto.ConfirmationMode,
+		ChatScope:             dto.ChatScope,
+		AllowNewConnections:   dto.AllowNewConnections,
+		MCPRootEnabled:        dto.MCPRootEnabled,
+		BaseURL:               dto.BaseURL,
+		Model:                 dto.Model,
+		GuardModel:            dto.GuardModel,
+		HistoryRetentionDays:  dto.HistoryRetentionDays,
+		SystemPrompt:          dto.SystemPrompt,
+		AlwaysConfirmCommands: dto.AlwaysConfirmCommands,
 	}
 }
 

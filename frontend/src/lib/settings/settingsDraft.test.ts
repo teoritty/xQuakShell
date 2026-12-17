@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
-import { aiWeakensConfirmation, defaultSettingsDraft, draftFromSettings, draftToSettings } from './settingsDraft';
+import { aiSectionFromDraft, aiWeakensConfirmation, defaultSettingsDraft, draftFromSettings, draftToSettings } from './settingsDraft';
+import { DEFAULT_ALWAYS_CONFIRM_COMMANDS } from '../ai/stoplist';
 import { findHotkeyConflict } from './hotkeyConflicts';
 import type { AppSettings } from '../../api/settings';
 
@@ -97,6 +98,27 @@ function settings(overrides: Partial<AppSettings>): AppSettings {
   assert.equal(offAndEmpty.aiEnabled, false, 'AI disabled must not fall back to enabled');
   assert.equal(offAndEmpty.aiBaseUrl, '', 'an empty base URL means the provider default and must stay empty');
   assert.equal(offAndEmpty.aiKeySet, false, 'a cleared key must read as no key');
+
+  // The guardrails ride the same draft. The stop-list case that matters is the explicit empty
+  // one: `??` not `||`, or clearing "always confirm" would silently repopulate the defaults the
+  // user just deleted, which is a security setting being restored behind their back.
+  const guardrails = draftFromSettings(settings({
+    aiSystemPrompt: 'answer in Russian',
+    aiAlwaysConfirmCommands: [],
+  }));
+  assert.equal(guardrails.aiSystemPrompt, 'answer in Russian', 'the prompt addition must survive the load');
+  assert.deepEqual(guardrails.aiAlwaysConfirmCommands, [], 'an explicitly empty stop-list must stay empty');
+  const guardSection = aiSectionFromDraft(guardrails);
+  assert.equal(guardSection.systemPrompt, 'answer in Russian', 'the prompt addition must reach the AI save payload');
+  assert.deepEqual(guardSection.alwaysConfirmCommands, [], 'the emptied stop-list must reach the AI save payload');
+
+  // A fresh draft mirrors the backend's normalization of an absent field: the dialog shows the
+  // starter set that the broker will actually enforce, not a blank that hides it.
+  assert.deepEqual(
+    defaultSettingsDraft().aiAlwaysConfirmCommands,
+    DEFAULT_ALWAYS_CONFIRM_COMMANDS as string[],
+    'a vault that never set the stop-list must show the defaults, not nothing'
+  );
 }
 
 // The AI save only asks for the master password when the confirmation policy gets looser, so the

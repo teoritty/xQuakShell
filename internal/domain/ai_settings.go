@@ -1,5 +1,10 @@
 package domain
 
+import (
+	"slices"
+	"strings"
+)
+
 // AISettings is the AI integration section of AppSettings: the master switch, the endpoint the user
 // configured, and the policy knobs the operations broker reads on every call.
 //
@@ -17,6 +22,18 @@ type AISettings struct {
 	Model                string `json:"model,omitempty"`
 	GuardModel           string `json:"guardModel,omitempty"`
 	HistoryRetentionDays int    `json:"historyRetentionDays,omitempty"`
+
+	// SystemPrompt is the user's addition to the built-in chat system prompt. It is additive by
+	// design: the built-in carries the invariants a model cannot infer (refusals are relayed, not
+	// retried), and letting a text box delete those would make the worst prompt editor a footgun.
+	// Empty means "built-in only".
+	SystemPrompt string `json:"systemPrompt,omitempty"`
+
+	// AlwaysConfirmCommands pins the worst exec commands to the confirmation dialog even in bypass
+	// mode. Unlike every other field here it carries no omitempty: an empty non-nil list is a
+	// choice ("I want no pinned commands") and omitempty would erase it on the next load, where
+	// nil means "this vault never mentioned the field" and normalizes to the defaults.
+	AlwaysConfirmCommands []string `json:"alwaysConfirmCommands"`
 }
 
 // The closed sets the policy reads. They stay plain strings on the struct rather than distinct types
@@ -42,15 +59,47 @@ const (
 
 var aiHistoryWindows = map[int]bool{AIHistoryNever: true, 30: true, 90: true, 180: true}
 
+// Bounds on the two free-form guardrail fields. The prompt rides on every turn of every chat, so
+// its cap is a cost cap as much as a sanity cap; the stop-list caps keep the per-call matching (a
+// regex per pattern over a command bounded by AIExecOutputLimit inputs) trivially cheap and the
+// settings dialog scrollable. A stored value over a cap is clipped, never rejected: the vault may
+// have been written by a future build with larger caps, and refusing to open is for schemas, not
+// for text fields.
+const (
+	AISystemPromptMaxRunes = 4000
+	aiStopListMaxPatterns  = 100
+	aiStopPatternMaxRunes  = 120
+)
+
+// DefaultAlwaysConfirmCommands is the starter stop-list every vault that never mentioned the field
+// gets. The patterns are deliberately blunt: each matches anywhere in the command line, so one
+// entry catches the plain, the sudo'd and the chained form of the same act. mkfs/parted/format
+// destroy data behind a confirmation nobody can un-confirm; a false positive here costs one extra
+// dialog, which is the correct trade against a false negative.
+func DefaultAlwaysConfirmCommands() []string {
+	return []string{
+		"rm -rf*",
+		"rm -fr*",
+		"mkfs*",
+		"dd *of=/dev/*",
+		"shutdown*",
+		"reboot*",
+		"poweroff*",
+		"parted*",
+		"format *",
+	}
+}
+
 // DefaultAISettings is the shape of a vault that has never mentioned AI: feature off, both doors
 // closed, the mode that asks the most, the scope that reaches the least, and no endpoint at all.
 // Naming a gate here would send a user's prompts somewhere they never chose.
 func DefaultAISettings() AISettings {
 	return AISettings{
-		Dialect:              AIDialectOpenAI,
-		ConfirmationMode:     AIConfirmStrict,
-		ChatScope:            AIChatScopeCurrent,
-		HistoryRetentionDays: AIHistoryDefaultDays,
+		Dialect:               AIDialectOpenAI,
+		ConfirmationMode:      AIConfirmStrict,
+		ChatScope:             AIChatScopeCurrent,
+		HistoryRetentionDays:  AIHistoryDefaultDays,
+		AlwaysConfirmCommands: DefaultAlwaysConfirmCommands(),
 	}
 }
 
@@ -75,7 +124,41 @@ func (s AISettings) Normalized() AISettings {
 	if !aiHistoryWindows[s.HistoryRetentionDays] {
 		s.HistoryRetentionDays = AIHistoryDefaultDays
 	}
+	s.SystemPrompt = clipRunes(strings.TrimSpace(s.SystemPrompt), AISystemPromptMaxRunes)
+	s.AlwaysConfirmCommands = normalizeStopList(s.AlwaysConfirmCommands)
 	return s
+}
+
+// normalizeStopList turns whatever the blob held into the list the broker matches against: nil
+// (the field never existed) becomes the defaults, an explicit empty list stays empty, and the
+// entries are trimmed, deduplicated and clipped. Order is preserved because the settings dialog
+// shows the list in stored order, and the first matching pattern is what the audit row quotes.
+func normalizeStopList(in []string) []string {
+	if in == nil {
+		return DefaultAlwaysConfirmCommands()
+	}
+	out := make([]string, 0, len(in))
+	for _, raw := range in {
+		p := clipRunes(strings.TrimSpace(raw), aiStopPatternMaxRunes)
+		if p == "" || slices.Contains(out, p) {
+			continue
+		}
+		out = append(out, p)
+		if len(out) >= aiStopListMaxPatterns {
+			break
+		}
+	}
+	return out
+}
+
+// clipRunes cuts on runes so a truncation cannot split a multibyte character, and counts runes
+// rather than bytes because the caps are what a user types, not what a wire carries.
+func clipRunes(s string, max int) string {
+	r := []rune(s)
+	if len(r) <= max {
+		return s
+	}
+	return string(r[:max])
 }
 
 // WeakensConfirmation reports whether moving from prev's mode to this one asks the user to confirm
@@ -83,6 +166,13 @@ func (s AISettings) Normalized() AISettings {
 // sitting at an unlocked workstation, and it decides whether instructions injected through a remote
 // server's output get executed without anybody being asked.
 func (s AISettings) WeakensConfirmation(prev AISettings) bool {
+	// Editing the stop-list changes the guardrail that survives bypass mode, and an attacker at an
+	// unlocked workstation only has to delete one entry to disarm it. The comparison is set
+	// equality: order never changes what matches, so a reorder is not a weakening, but any entry
+	// added or removed - including by trimming or dedup - costs the re-authentication.
+	if !sameStopList(s.AlwaysConfirmCommands, prev.AlwaysConfirmCommands) {
+		return true
+	}
 	if s.ConfirmationMode == prev.ConfirmationMode {
 		return false
 	}
@@ -107,4 +197,14 @@ func aiConfirmStrictness(mode string) int {
 	default:
 		return 0
 	}
+}
+
+// sameStopList compares the two lists as sets. Normalized has already trimmed, clipped and
+// deduplicated both sides, so the comparison can be a sorted copy and nothing else can smuggle a
+// difference in through spacing or repetition.
+func sameStopList(a, b []string) bool {
+	as, bs := slices.Clone(a), slices.Clone(b)
+	slices.Sort(as)
+	slices.Sort(bs)
+	return slices.Equal(as, bs)
 }

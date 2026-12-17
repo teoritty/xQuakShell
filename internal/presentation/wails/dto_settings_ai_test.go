@@ -14,15 +14,17 @@ import (
 // DTO is checked field by field as well.
 func TestAISettingsRoundTripThroughTheDTO(t *testing.T) {
 	src := domain.AppSettings{AI: domain.AISettings{
-		Enabled:             true,
-		Dialect:             domain.AIDialectAnthropic,
-		ConfirmationMode:    domain.AIConfirmGuard,
-		ChatScope:           domain.AIChatScopeAll,
-		AllowNewConnections: true,
-		MCPRootEnabled:      true,
-		BaseURL:             "https://gateway.example/v1",
-		Model:               "work-model",
-		GuardModel:          "guard-model",
+		Enabled:               true,
+		Dialect:               domain.AIDialectAnthropic,
+		ConfirmationMode:      domain.AIConfirmGuard,
+		ChatScope:             domain.AIChatScopeAll,
+		AllowNewConnections:   true,
+		MCPRootEnabled:        true,
+		BaseURL:               "https://gateway.example/v1",
+		Model:                 "work-model",
+		GuardModel:            "guard-model",
+		SystemPrompt:          "prefer terser answers",
+		AlwaysConfirmCommands: []string{"rm -rf*", "shutdown*"},
 	}}
 
 	dto := AppSettingsToDTO(src)
@@ -40,13 +42,16 @@ func TestAISettingsRoundTripThroughTheDTO(t *testing.T) {
 		{"AIBaseURL", dto.AIBaseURL, "https://gateway.example/v1"},
 		{"AIModel", dto.AIModel, "work-model"},
 		{"AIGuardModel", dto.AIGuardModel, "guard-model"},
+		{"AISystemPrompt", dto.AISystemPrompt, "prefer terser answers"},
+		{"AIAlwaysConfirmCommands", dto.AIAlwaysConfirmCommands, []string{"rm -rf*", "shutdown*"}},
 	}
+	// DeepEqual rather than != : the slice-valued rows would panic an interface comparison.
 	for _, f := range want {
-		if f.got != f.want {
+		if !reflect.DeepEqual(f.got, f.want) {
 			t.Errorf("AppSettingsDTO.%s = %v, want %v", f.name, f.got, f.want)
 		}
 	}
-	if got := DTOToAppSettings(dto).AI; got != src.AI {
+	if got := DTOToAppSettings(dto).AI; !reflect.DeepEqual(got, src.AI) {
 		t.Errorf("AI section after the round-trip = %+v, want it unchanged: %+v", got, src.AI)
 	}
 }

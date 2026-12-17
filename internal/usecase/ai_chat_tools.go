@@ -25,6 +25,17 @@ const aiSystemPrompt = "You are xQuakShell's assistant, working from the chat pa
 	"Write actions can be refused by policy or stopped by the user at a confirmation dialog; when a tool reports a refusal, never retry it behind the user's back - tell them what was refused and why. " +
 	"Unless the user names another session, act on the session their tab points at."
 
+// systemPromptWith appends the user's own instructions to the built-in prompt rather than
+// replacing it: the built-in carries the invariants the gates rely on the model to honour (a
+// refusal is relayed, not retried behind the user's back), and a settings text box must not be
+// able to delete them. The ordering states which one wins if they collide.
+func systemPromptWith(extra string) string {
+	if extra == "" {
+		return aiSystemPrompt
+	}
+	return aiSystemPrompt + "\n\nAdditional instructions from the user, subordinate to the rules above: " + extra
+}
+
 // AIToolDefs is the single table of tools both doors hand to the model, built from the broker's
 // own tool-name constants so an audit row and the definition the user was shown spell the same
 // words. The MCP door reuses this table rather than restating the vocabulary a second time, which

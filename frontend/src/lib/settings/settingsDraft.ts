@@ -6,6 +6,7 @@ import {
   type AppSettings,
 } from '../../api/settings';
 import { normalizeHotkey } from '../../hotkeys/hotkeys';
+import { DEFAULT_ALWAYS_CONFIRM_COMMANDS } from '../ai/stoplist';
 import { DEFAULT_UI_SCALE_PERCENT } from '../uiScale';
 import { normalizeTabCloseButtonMode, type TabCloseButtonMode } from '../../stores/tabCloseButton';
 
@@ -76,6 +77,8 @@ export interface SettingsDraft {
   aiModel: string;
   aiGuardModel: string;
   aiHistoryRetentionDays: number;
+  aiSystemPrompt: string;
+  aiAlwaysConfirmCommands: string[];
   aiKeySet: boolean;
   aiKeyHint: string;
 }
@@ -143,6 +146,11 @@ export function defaultSettingsDraft(): SettingsDraft {
     // Mirrors domain.AIHistoryDefaultDays; a vault that predates the field reads back 0 and the
     // backend normalizes that to the same month, so the dialog and the store agree either way.
     aiHistoryRetentionDays: 30,
+    // An empty addition means "built-in prompt only"; the built-in never lives in the draft.
+    aiSystemPrompt: '',
+    // Mirrors domain.DefaultAlwaysConfirmCommands: the backend normalizes an absent list to the
+    // same starter set, so the dialog shows what the broker will actually enforce.
+    aiAlwaysConfirmCommands: [...DEFAULT_ALWAYS_CONFIRM_COMMANDS],
     aiKeySet: false,
     aiKeyHint: '',
   };
@@ -218,6 +226,10 @@ export function draftFromSettings(s: AppSettings | null): SettingsDraft {
     aiModel: s.aiModel ?? d.aiModel,
     aiGuardModel: s.aiGuardModel ?? d.aiGuardModel,
     aiHistoryRetentionDays: s.aiHistoryRetentionDays ?? d.aiHistoryRetentionDays,
+    aiSystemPrompt: s.aiSystemPrompt ?? d.aiSystemPrompt,
+    // ?? and not ||: the backend round-trips an explicitly empty stop-list ("pin nothing"), and
+    // falling back to the defaults there would repopulate entries the user deliberately deleted.
+    aiAlwaysConfirmCommands: s.aiAlwaysConfirmCommands ?? d.aiAlwaysConfirmCommands,
     aiKeySet: s.aiKeySet ?? d.aiKeySet,
     aiKeyHint: s.aiKeyHint ?? d.aiKeyHint,
   };
@@ -249,7 +261,7 @@ export type AIDraftFields = Pick<
   SettingsDraft,
   | 'aiEnabled' | 'aiDialect' | 'aiConfirmationMode' | 'aiChatScope'
   | 'aiAllowNewConnections' | 'aiMcpRootEnabled' | 'aiBaseUrl' | 'aiModel' | 'aiGuardModel'
-  | 'aiHistoryRetentionDays'
+  | 'aiHistoryRetentionDays' | 'aiSystemPrompt' | 'aiAlwaysConfirmCommands'
 >;
 
 /** The AI slice of the draft, for remembering what was last saved and for putting a refused change back. */
@@ -265,6 +277,10 @@ export function aiDraftFields(d: SettingsDraft): AIDraftFields {
     aiModel: d.aiModel,
     aiGuardModel: d.aiGuardModel,
     aiHistoryRetentionDays: d.aiHistoryRetentionDays,
+    aiSystemPrompt: d.aiSystemPrompt,
+    // A copy, so a refused guardrail edit is put back to what is stored rather than sharing the
+    // live array the list editor is still mutating.
+    aiAlwaysConfirmCommands: [...d.aiAlwaysConfirmCommands],
   };
 }
 
@@ -281,6 +297,8 @@ export function aiSectionFromDraft(d: SettingsDraft): AISettingsSection {
     model: d.aiModel,
     guardModel: d.aiGuardModel,
     historyRetentionDays: d.aiHistoryRetentionDays,
+    systemPrompt: d.aiSystemPrompt,
+    alwaysConfirmCommands: [...d.aiAlwaysConfirmCommands],
   };
 }
 

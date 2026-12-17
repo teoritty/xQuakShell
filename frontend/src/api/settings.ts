@@ -67,6 +67,8 @@ export interface AppSettings {
   aiModel: string;
   aiGuardModel: string;
   aiHistoryRetentionDays: number;
+  aiSystemPrompt: string;
+  aiAlwaysConfirmCommands: string[];
   // What the endpoint key is allowed to be known by: that one exists, and a tail short enough to
   // tell two of them apart. The key itself has no field here in either direction - settings
   // round-trip through this shape, so a credential field in it would be a credential in the
@@ -170,6 +172,13 @@ export interface AISettingsSection {
   guardModel: string;
   /** Days saved chat transcripts are kept; -1 is "never delete". The backend clamps anything else. */
   historyRetentionDays: number;
+  /** Extra instructions appended to the built-in system prompt; empty means built-in only. */
+  systemPrompt: string;
+  /**
+   * Commands pinned to the confirmation dialog even in bypass mode. The backend normalizes the
+   * list (trim, dedup, caps); an explicit empty array is kept as the user's "pin nothing" choice.
+   */
+  alwaysConfirmCommands: string[];
 }
 
 // Unlike plugin settings, the AI save RPC carries no result DTO with a reauthRequired flag, so the

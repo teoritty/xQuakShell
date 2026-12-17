@@ -51,6 +51,8 @@ export namespace wails {
 	    model: string;
 	    guardModel: string;
 	    historyRetentionDays: number;
+	    systemPrompt: string;
+	    alwaysConfirmCommands: string[];
 	
 	    static createFrom(source: any = {}) {
 	        return new AISettingsDTO(source);
@@ -68,6 +70,8 @@ export namespace wails {
 	        this.model = source["model"];
 	        this.guardModel = source["guardModel"];
 	        this.historyRetentionDays = source["historyRetentionDays"];
+	        this.systemPrompt = source["systemPrompt"];
+	        this.alwaysConfirmCommands = source["alwaysConfirmCommands"];
 	    }
 	}
 	export class AIToolCallDTO {
@@ -170,6 +174,8 @@ export namespace wails {
 	    aiModel: string;
 	    aiGuardModel: string;
 	    aiHistoryRetentionDays: number;
+	    aiSystemPrompt: string;
+	    aiAlwaysConfirmCommands: string[];
 	    aiKeySet: boolean;
 	    aiKeyHint: string;
 	
@@ -230,6 +236,8 @@ export namespace wails {
 	        this.aiModel = source["aiModel"];
 	        this.aiGuardModel = source["aiGuardModel"];
 	        this.aiHistoryRetentionDays = source["aiHistoryRetentionDays"];
+	        this.aiSystemPrompt = source["aiSystemPrompt"];
+	        this.aiAlwaysConfirmCommands = source["aiAlwaysConfirmCommands"];
 	        this.aiKeySet = source["aiKeySet"];
 	        this.aiKeyHint = source["aiKeyHint"];
 	    }

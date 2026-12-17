@@ -256,10 +256,10 @@ func TestSaveSettingsLeavesTheAISectionAlone(t *testing.T) {
 // whatever was stored. Both must land on the same safe AI shape, or a vault that predates the feature
 // reaches the broker through a different path than one the dialog wrote.
 func TestAISectionDefaultsInBothPaths(t *testing.T) {
-	if got := defaultAppSettings().AI; got != domain.DefaultAISettings() {
+	if got := defaultAppSettings().AI; !reflect.DeepEqual(got, domain.DefaultAISettings()) {
 		t.Errorf("defaultAppSettings().AI = %+v, want domain.DefaultAISettings()", got)
 	}
-	if got := normalizeSettings(domain.AppSettings{}).AI; got != domain.DefaultAISettings() {
+	if got := normalizeSettings(domain.AppSettings{}).AI; !reflect.DeepEqual(got, domain.DefaultAISettings()) {
 		t.Errorf("normalizeSettings on an absent AI section = %+v, want domain.DefaultAISettings()", got)
 	}
 }

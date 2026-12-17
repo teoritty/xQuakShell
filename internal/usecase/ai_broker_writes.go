@@ -126,6 +126,16 @@ func (b *AIBroker) channelGate(sessionID string) error {
 // can see that no tool has a path around them.
 func (b *AIBroker) confirmStep(ctx context.Context, call aiToolCall, op domain.AIOpAudit, ai domain.AISettings) (domain.AIOpAudit, error) {
 	verdict := aiPolicyFor(ai.ConfirmationMode, op.Class)
+	// The stop-list outranks the mode, but only for exec: bypass was bought with the master
+	// password, and what it buys is "routine writes run without asking", not "the worst command
+	// ever typed runs without asking". Only the executed command is matched - the model may
+	// explain a dangerous command in its answer all it wants, what is gated is the act.
+	if verdict != domain.AIVerdictManual && call.tool == aiToolExec {
+		if pinned, hit := domain.MatchesAlwaysConfirm(ai.AlwaysConfirmCommands, call.argsText); hit {
+			verdict = domain.AIVerdictManual
+			op.Detail = "pinned by always-confirm pattern: " + pinned
+		}
+	}
 	op.Verdict = verdict
 	if verdict != domain.AIVerdictManual {
 		return op, nil

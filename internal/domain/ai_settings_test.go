@@ -1,6 +1,9 @@
 package domain
 
-import "testing"
+import (
+	"reflect"
+	"testing"
+)
 
 // The enum fallbacks matter because these values arrive from a vault file: a hand-edited settings
 // blob, a build from another branch, or a field written by a future version can all put a string in
@@ -112,7 +115,8 @@ func TestAISettingsNormalizedKeepsEverythingElse(t *testing.T) {
 	want.Dialect = AIDialectOpenAI
 	want.ConfirmationMode = AIConfirmStrict
 	want.ChatScope = AIChatScopeCurrent
-	if got := in.Normalized(); got != want {
+	want.AlwaysConfirmCommands = DefaultAlwaysConfirmCommands()
+	if got := in.Normalized(); !reflect.DeepEqual(got, want) {
 		t.Errorf("normalized settings = %+v, want the input's own values with only the enums and the unset retention defaulted: %+v", got, want)
 	}
 }
@@ -122,8 +126,8 @@ func TestAISettingsNormalizedKeepsEverythingElse(t *testing.T) {
 // "never prune", and not a window that would delete the history a user expects to still be there.
 func TestAISettingsNormalizedClampsHistoryRetention(t *testing.T) {
 	cases := []struct {
-		name       string
-		in, want   int
+		name     string
+		in, want int
 	}{
 		{"an older vault's zero becomes the default window", 0, AIHistoryDefaultDays},
 		{"never survives untouched", AIHistoryNever, AIHistoryNever},
@@ -166,7 +170,7 @@ func TestDefaultAISettingsIsTheSafeShape(t *testing.T) {
 	if got.Dialect != AIDialectOpenAI {
 		t.Errorf("dialect = %q, want %q; the wire dialect is chosen explicitly, never sniffed from a base URL", got.Dialect, AIDialectOpenAI)
 	}
-	if got != (AISettings{}).Normalized() {
+	if !reflect.DeepEqual(got, (AISettings{}).Normalized()) {
 		t.Errorf("defaults = %+v, want them to equal the normalized zero value", got)
 	}
 }
