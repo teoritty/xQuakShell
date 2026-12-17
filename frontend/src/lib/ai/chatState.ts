@@ -204,3 +204,26 @@ export function historyToRows(messages: AIHistoryMessage[]): AIRow[] {
   for (const orphan of openCalls) orphan.status = 'done';
   return rows;
 }
+
+// Mirrors the aiTool* constants in internal/usecase: the ids come to the frontend over the event
+// stream as opaque strings, and the compiler cannot tell us when the backend adds one. An id not
+// in this set renders through prettyToolName rather than an i18n key that resolves to nothing.
+const TOOL_LABEL_IDS = new Set([
+  'exec',
+  'remote_list',
+  'remote_read',
+  'upload',
+  'download',
+  'open_session',
+  'close_session',
+  'list_targets',
+  'list_connections',
+]);
+
+export function toolLabelKey(tool: string): string {
+  return TOOL_LABEL_IDS.has(tool) ? `ai.tool.${tool}` : '';
+}
+
+export function prettyToolName(tool: string): string {
+  return tool.replace(/_/g, ' ');
+}

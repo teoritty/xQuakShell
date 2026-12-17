@@ -178,7 +178,7 @@
   {#if historyOpen}
     <ChatHistory {chats} error={historyError} busy={restoring} on:restore={onRestore} />
   {:else}
-    <ChatTranscript rows={chat.rows} {history} on:expand={onExpand} />
+    <ChatTranscript rows={chat.rows} {history} busy={chat.turnRunning || sending} on:expand={onExpand} />
 
     {#each questions as question (question.requestId)}
       <AIConfirmPrompt {question} on:answer={onAnswer} />

@@ -125,4 +125,37 @@ assert(
   'the chat column is one snippet shared by the terminal and the embed body, and the embed body shrinks for it'
 );
 
+// The in-field control. Send/stop must sit inside the same box as the textarea: a button parked
+// beside the field reads as a different control mid-typing, and it is the field's own padding that
+// keeps the text clear of the button. The standalone actions row is exactly what this replaced.
+const composer = stripComments(readFileSync(join(HERE, 'ChatComposer.svelte'), 'utf8'));
+assert(
+  /class="field"[\s\S]*<textarea[\s\S]*<\/textarea>[\s\S]*<button[^>]*class="field-btn/.test(composer),
+  'ChatComposer keeps the send/stop button inside the .field box that also holds the textarea'
+);
+assert(!/class="actions"/.test(composer), 'the separate actions row is gone - it placed the button outside the text');
+assert(
+  !/>\{\$t\('ai\.panel\.(send|stop)'\)\}/.test(composer),
+  'the in-field button is icon-only; the send/stop wording stays in aria-label and title attributes'
+);
+assert(/padding-right:/.test(composer), 'the textarea reserves room so typed text never slides under the button');
+
+// The thinking cue and the scroll rules. The cue needs the busy flag handed down - nothing inside
+// the transcript can tell a send still awaiting its first token from one that died - and it must be
+// conditional, so it never stacks beside a running tool or a streaming answer. And a message the
+// user just sent has to re-pin the view: reading an old answer when one was asked is the one time
+// staying put is wrong.
+assert(
+  /<ChatTranscript[^>]*busy=\{/.test(panel),
+  'AIPanel hands the transcript the busy flag; the cue is otherwise blind'
+);
+assert(
+  /role="status"/.test(transcript) && /\{#if thinking\(\)\}/.test(transcript),
+  'the transcript gates a live-region thinking cue on a condition'
+);
+assert(
+  /lastUserSeq\s*=\s*last\.seq/.test(transcript) && /follow\s*=\s*true/.test(transcript),
+  'the user\'s own newest message re-pins the transcript to the bottom'
+);
+
 console.log('aiPanelMarkup.test.ts passed');

@@ -54,6 +54,13 @@ Matching runs against the command as executed, never against what the assistant 
 so explanations stay free and the act is gated. Editing this list asks for the master password,
 like loosening the confirmation policy itself.
 
+**AI chat visuals.** The send/stop control moved inside the input box as an icon button — the
+Enter glyph sends, a square stops a running turn — and the field's own padding keeps typed text
+clear of it. Tool calls now read as human sentences with a state icon — *Looking for saved
+connections…* with a spinner, then a check — and their arguments and full output expand behind a
+chevron. The view re-pins to the bottom the moment you send a message, and a pulsing thinking
+indicator marks the silent gaps of a running turn, so a slow answer never looks dropped.
+
 **Detached windows.** Drag a tab — an SSH session with its file pane, a Telnet terminal, a VNC or
 RDP desktop, the local terminal, a plugin's log or console — out of the main window, and it opens
 on its own window on the other screen; the detach button on the tab and the connection tree's

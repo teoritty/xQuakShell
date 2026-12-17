@@ -10,6 +10,8 @@ import {
   fullToolOutput,
   hasFullToolOutput,
   historyToRows,
+  prettyToolName,
+  toolLabelKey,
   type AIChatEvent,
   type AIChatState,
   type AIRow,
@@ -226,5 +228,25 @@ assert.equal(orphaned[0].status, 'done', 'an unanswered saved call never spins f
 const bare = historyToRows([{ role: 'tool', content: 'stray', toolCallId: 'zz', toolName: 'exec' }]);
 assert.equal(bare.length, 1, 'a stray tool result still renders');
 assert.equal(bare[0].tool, 'exec', 'named by its own toolName field');
+
+// Human-readable tool rows start here: every tool id the backend publishes has its own label key,
+// and an id this build does not know falls back to a readable name - a renamed tool must never
+// render an empty or snake_case row. The id list mirrors the aiTool* constants in internal/usecase.
+for (const id of [
+  'exec',
+  'remote_list',
+  'remote_read',
+  'upload',
+  'download',
+  'open_session',
+  'close_session',
+  'list_targets',
+  'list_connections',
+]) {
+  assert.equal(toolLabelKey(id), `ai.tool.${id}`, `${id} has its own label key`);
+}
+assert.equal(toolLabelKey('brand_new_tool'), '', 'an unknown tool id has no label key');
+assert.equal(prettyToolName('list_connections'), 'list connections', 'an unknown tool reads as its words');
+assert.equal(prettyToolName('exec'), 'exec', 'a one-word tool is unchanged');
 
 console.log('chatState.test.ts passed');

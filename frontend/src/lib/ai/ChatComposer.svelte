@@ -2,7 +2,7 @@
 <script lang="ts">
   import { createEventDispatcher } from 'svelte';
   import { t } from '../../i18n/messages';
-  import { Send, Square } from 'lucide-svelte';
+  import { CornerDownLeft, Square } from 'lucide-svelte';
 
   /** True while a turn is in flight: the button becomes Stop and the field stops accepting sends. */
   export let busy = false;
@@ -35,23 +35,36 @@
   {#if error}
     <p class="error" role="alert">{error}</p>
   {/if}
-  <textarea
-    rows="3"
-    bind:value={text}
-    on:keydown={onKeydown}
-    placeholder={$t('ai.panel.placeholder')}
-    aria-label={$t('ai.panel.placeholder')}
-  ></textarea>
-  <div class="actions">
+  <div class="field">
+    <textarea
+      rows="3"
+      bind:value={text}
+      on:keydown={onKeydown}
+      placeholder={$t('ai.panel.placeholder')}
+      aria-label={$t('ai.panel.placeholder')}
+    ></textarea>
     {#if busy}
-      <button class="secondary stop" type="button" on:click={() => dispatch('stop')}>
-        <Square size={13} />
-        {$t('ai.panel.stop')}
+      <button
+        class="field-btn stop"
+        type="button"
+        title={$t('ai.panel.stop')}
+        aria-label={$t('ai.panel.stop')}
+        on:click={() => dispatch('stop')}
+      >
+        <Square size={14} />
       </button>
     {:else}
-      <button class="primary send" type="button" disabled={!text.trim()} on:click={submit}>
-        <Send size={13} />
-        {$t('ai.panel.send')}
+      <button
+        class="field-btn send"
+        type="button"
+        disabled={!text.trim()}
+        title={$t('ai.panel.send')}
+        aria-label={$t('ai.panel.send')}
+        on:click={submit}
+      >
+        <!-- The Enter key glyph, not a paper plane: the button does exactly what the key the
+             glyph depicts already does. -->
+        <CornerDownLeft size={14} />
       </button>
     {/if}
   </div>
@@ -71,19 +84,42 @@
     color: var(--danger);
   }
   /* The global form rules already size and skin the field; a chat box only needs to grow. */
+  .field {
+    position: relative;
+  }
   textarea {
     resize: vertical;
     min-height: 3em;
     font-family: var(--font-ui);
+    /* The button floats over the bottom-right corner of the box; the padding is what keeps typed
+       text clear of it - a textarea cannot wrap lines around an element, so the text stops short. */
+    padding-right: 40px;
   }
-  .actions {
-    display: flex;
-    justify-content: flex-end;
-  }
-  .send,
-  .stop {
+  .field-btn {
+    position: absolute;
+    right: 8px;
+    bottom: 8px;
     display: inline-flex;
     align-items: center;
-    gap: 6px;
+    justify-content: center;
+    width: 28px;
+    height: 28px;
+    padding: 0;
+    border: 1px solid var(--border-color);
+    border-radius: 6px;
+    background: var(--bg-input);
+    color: var(--text-bright);
+    cursor: pointer;
+  }
+  .field-btn:hover:not(:disabled) {
+    color: var(--accent);
+    border-color: var(--accent);
+  }
+  .field-btn:disabled {
+    opacity: 0.5;
+    cursor: default;
+  }
+  .field-btn.stop {
+    color: var(--danger);
   }
 </style>

@@ -3,13 +3,16 @@
 <script lang="ts">
   import { afterUpdate, createEventDispatcher } from 'svelte';
   import { t } from '../../i18n/messages';
-  import { fullToolOutput, hasFullToolOutput, type AIRow, type AIHistoryMessage, type AIToolStatus } from './chatState';
+  import { fullToolOutput, hasFullToolOutput, type AIRow, type AIHistoryMessage } from './chatState';
   import Markdown from './Markdown.svelte';
-  import { ChevronRight, Loader2 } from 'lucide-svelte';
+  import AIToolRow from './AIToolRow.svelte';
 
   export let rows: AIRow[] = [];
   /** Loaded on the first expand: an event detail is capped, so the full text is a separate read. */
   export let history: AIHistoryMessage[] = [];
+  /** True while a turn is in flight. The cue cannot be derived from the rows alone: a send that
+      has produced no events yet and one that already ended look identical without the flag. */
+  export let busy = false;
 
   const dispatch = createEventDispatcher<{ expand: void }>();
 
@@ -17,6 +20,7 @@
   let openSeq: number | null = null;
   let follow = true;
   let renderedCount = 0;
+  let lastUserSeq = 0;
 
   // The panel follows the conversation while the reader is at the bottom, and stops the moment they
   // scroll up - a running tool must not yank an answer they are re-reading out of view.
@@ -28,8 +32,27 @@
   afterUpdate(() => {
     if (!scroller || rows.length === renderedCount) return;
     renderedCount = rows.length;
+    const last = rows[rows.length - 1];
+    // Their own send always scrolls to the bottom, even when they had scrolled up to re-read an
+    // old answer: looking at a past message is a choice, but sending a question means wanting to
+    // watch what happens next. Streaming still never yanks - only user rows re-pin.
+    if (last && last.kind === 'user' && last.seq !== lastUserSeq) {
+      lastUserSeq = last.seq;
+      follow = true;
+    }
     if (follow) scroller.scrollTop = scroller.scrollHeight;
   });
+
+  // Exactly one live cue at a time. A running tool row already spins, and a streaming answer is
+  // itself proof of work; the cue exists for the silent gaps - after the send, before the first
+  // event, between a tool returning and whatever comes next.
+  function thinking(): boolean {
+    if (!busy) return false;
+    const last = rows[rows.length - 1];
+    if (last && last.kind === 'tool' && last.status === 'running') return false;
+    if (last && last.kind === 'answer') return false;
+    return true;
+  }
 
   // A finished tool row is the only one worth opening: while it runs there is no result to show,
   // and the user line and the answer already carry their whole text.
@@ -46,19 +69,6 @@
     // prefix that lacks it.
     if (!hasFullToolOutput(history, rows, row.seq)) dispatch('expand');
   }
-
-  function statusLabel(status: AIToolStatus | ''): string {
-    switch (status) {
-      case 'running':
-        return $t('ai.panel.running');
-      case 'declined':
-        return $t('ai.panel.declined');
-      case 'failed':
-        return $t('ai.panel.failed');
-      default:
-        return '';
-    }
-  }
 </script>
 
 <div class="transcript" bind:this={scroller} on:scroll={onScroll} role="log" aria-live="polite">
@@ -68,25 +78,12 @@
   {#each rows as row (row.seq)}
     <div class="row {row.kind}" class:declined={row.status === 'declined'} class:failed={row.status === 'failed'}>
       {#if row.kind === 'tool'}
-        <button
-          class="tool-head"
-          type="button"
-          aria-expanded={openSeq === row.seq}
-          title={$t('ai.panel.output')}
-          on:click={() => toggle(row)}
-        >
-          {#if row.status === 'running'}
-            <span class="spin" aria-hidden="true"><Loader2 size={13} /></span>
-          {:else}
-            <span class="caret" class:open={openSeq === row.seq} aria-hidden="true"><ChevronRight size={13} /></span>
-          {/if}
-          <span class="tool-name">{row.tool}</span>
-          <span class="tool-status">{statusLabel(row.status)}</span>
-        </button>
-        <pre class="detail">{row.detail}</pre>
-        {#if openSeq === row.seq}
-          <pre class="detail full">{fullToolOutput(history, rows, row.seq) || row.detail}</pre>
-        {/if}
+        <AIToolRow
+          {row}
+          open={openSeq === row.seq}
+          full={openSeq === row.seq ? fullToolOutput(history, rows, row.seq) || row.detail : ''}
+          on:toggle={() => toggle(row)}
+        />
       {:else if row.kind === 'user'}
         <div class="bubble me">
           <span class="who">{$t('ai.panel.you')}</span>
@@ -102,6 +99,12 @@
       {/if}
     </div>
   {/each}
+  {#if thinking()}
+    <div class="thinking" role="status">
+      <span class="dots" aria-hidden="true"><i></i><i></i><i></i></span>
+      <span class="cue">{$t('ai.panel.thinking')}</span>
+    </div>
+  {/if}
 </div>
 
 <style>
@@ -168,47 +171,8 @@
   .row.failed {
     border-left-color: var(--danger);
   }
-  .tool-head {
-    display: flex;
-    align-items: center;
-    gap: 5px;
-    padding: 0;
-    border: none;
-    background: none;
-    color: var(--text-secondary);
-    font-size: 12px;
-    cursor: pointer;
-  }
-  .tool-head:hover {
-    color: var(--accent);
-  }
-  .caret,
-  .spin {
-    display: inline-flex;
-  }
-  .caret {
-    transition: transform 0.1s;
-  }
-  .caret.open {
-    transform: rotate(90deg);
-  }
-  .spin :global(svg) {
-    animation: ai-spin 1s linear infinite;
-  }
-  @keyframes ai-spin {
-    from { transform: rotate(0deg); }
-    to { transform: rotate(360deg); }
-  }
-  .tool-name {
-    color: var(--text-bright);
-  }
-  .tool-status {
-    color: var(--text-secondary);
-  }
-  .declined .tool-status,
-  .failed .tool-status {
-    color: var(--danger);
-  }
+  /* Error and unrecognised rows still use this; the tool row carries its own copy inside
+     AIToolRow.svelte, where the collapsed/expanded logic lives. */
   .detail {
     margin: 0;
     font-family: var(--font-mono, monospace);
@@ -217,9 +181,42 @@
     word-break: break-word;
     color: var(--text-secondary);
   }
-  .full {
-    color: var(--text-bright);
-    border-top: 1px solid var(--border-color);
-    padding-top: 4px;
+  .thinking {
+    display: flex;
+    align-items: center;
+    gap: 7px;
+    padding: 2px 4px;
+    font-size: 12px;
+    color: var(--text-secondary);
+  }
+  .cue {
+    font-style: italic;
+  }
+  .dots {
+    display: inline-flex;
+    gap: 3px;
+  }
+  .dots i {
+    width: 4px;
+    height: 4px;
+    border-radius: 50%;
+    background: var(--text-secondary);
+    animation: ai-dot 1.2s ease-in-out infinite;
+  }
+  .dots i:nth-child(2) {
+    animation-delay: 0.15s;
+  }
+  .dots i:nth-child(3) {
+    animation-delay: 0.3s;
+  }
+  @keyframes ai-dot {
+    0%, 60%, 100% { transform: translateY(0); opacity: 0.45; }
+    30% { transform: translateY(-3px); opacity: 1; }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .dots i {
+      animation: none;
+      opacity: 0.7;
+    }
   }
 </style>
