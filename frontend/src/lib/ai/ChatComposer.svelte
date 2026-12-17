@@ -88,7 +88,10 @@
     position: relative;
   }
   textarea {
-    resize: vertical;
+    /* The in-field button owns the bottom-right corner, which is where the native resize grip
+       lives; leaving vertical resizing on would leave a handle the user can only half-grab
+       beneath the button. The box keeps its rows and min-height instead of dragging. */
+    resize: none;
     min-height: 3em;
     font-family: var(--font-ui);
     /* The button floats over the bottom-right corner of the box; the padding is what keeps typed

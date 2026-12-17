@@ -139,6 +139,10 @@ assert(
   'the in-field button is icon-only; the send/stop wording stays in aria-label and title attributes'
 );
 assert(/padding-right:/.test(composer), 'the textarea reserves room so typed text never slides under the button');
+// The in-field button owns the bottom-right corner, which is exactly where the native resize grip
+// lives - leaving `resize: vertical` would leave a control under the button that the user can
+// only half-grab. The chat box grows by its own rows/min-height, not by dragging.
+assert(/resize:\s*none/.test(composer), 'the chat box drops the native resize handle: the button owns that corner');
 
 // The thinking cue and the scroll rules. The cue needs the busy flag handed down - nothing inside
 // the transcript can tell a send still awaiting its first token from one that died - and it must be
