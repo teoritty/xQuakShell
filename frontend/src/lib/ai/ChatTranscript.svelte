@@ -4,6 +4,7 @@
   import { afterUpdate, createEventDispatcher } from 'svelte';
   import { t } from '../../i18n/messages';
   import { fullToolOutput, hasFullToolOutput, type AIRow, type AIHistoryMessage, type AIToolStatus } from './chatState';
+  import Markdown from './Markdown.svelte';
   import { ChevronRight, Loader2 } from 'lucide-svelte';
 
   export let rows: AIRow[] = [];
@@ -86,6 +87,16 @@
         {#if openSeq === row.seq}
           <pre class="detail full">{fullToolOutput(history, rows, row.seq) || row.detail}</pre>
         {/if}
+      {:else if row.kind === 'user'}
+        <div class="bubble me">
+          <span class="who">{$t('ai.panel.you')}</span>
+          <span class="me-text">{row.detail}</span>
+        </div>
+      {:else if row.kind === 'answer'}
+        <div class="bubble assistant">
+          <span class="who">{$t('ai.panel.assistant')}</span>
+          <Markdown text={row.detail} />
+        </div>
       {:else}
         <pre class="detail">{row.detail}</pre>
       {/if}
@@ -114,7 +125,37 @@
     gap: 3px;
     font-size: 12px;
   }
-  .row.user .detail {
+  /* The dialogue half of the transcript reads as a chat: the user's line hugs the right edge and
+     the assistant's answer the left, each in its own bubble, so a glance tells who said what even
+     mid-scroll. Tool and error rows stay flat by design - they are system events, not speakers. */
+  .row.user {
+    align-items: flex-end;
+  }
+  .bubble {
+    max-width: 88%;
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    padding: 6px 9px;
+    border: 1px solid var(--border-color);
+    border-radius: 8px;
+    font-size: 12px;
+  }
+  .bubble.me {
+    background: var(--bg-input);
+  }
+  .bubble.assistant {
+    background: var(--bg-secondary);
+  }
+  .who {
+    font-size: 10px;
+    letter-spacing: 0.04em;
+    text-transform: uppercase;
+    color: var(--text-secondary);
+  }
+  .me-text {
+    white-space: pre-wrap;
+    word-break: break-word;
     color: var(--text-bright);
   }
   .row.tool,
