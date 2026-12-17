@@ -1,6 +1,10 @@
 package wails
 
-import "xquakshell/internal/domain"
+import (
+	"time"
+
+	"xquakshell/internal/domain"
+)
 
 // AISettingsDTO is the AI section as the settings dialog sees and owns it.
 //
@@ -13,15 +17,16 @@ import "xquakshell/internal/domain"
 // the section, so a caller that never went through a DTO - the MCP door, a future import - gets
 // the same defaults rather than a second, weaker rule.
 type AISettingsDTO struct {
-	Enabled             bool   `json:"enabled"`
-	Dialect             string `json:"dialect"`
-	ConfirmationMode    string `json:"confirmationMode"`
-	ChatScope           string `json:"chatScope"`
-	AllowNewConnections bool   `json:"allowNewConnections"`
-	MCPRootEnabled      bool   `json:"mcpRootEnabled"`
-	BaseURL             string `json:"baseUrl"`
-	Model               string `json:"model"`
-	GuardModel          string `json:"guardModel"`
+	Enabled              bool   `json:"enabled"`
+	Dialect              string `json:"dialect"`
+	ConfirmationMode     string `json:"confirmationMode"`
+	ChatScope            string `json:"chatScope"`
+	AllowNewConnections  bool   `json:"allowNewConnections"`
+	MCPRootEnabled       bool   `json:"mcpRootEnabled"`
+	BaseURL              string `json:"baseUrl"`
+	Model                string `json:"model"`
+	GuardModel           string `json:"guardModel"`
+	HistoryRetentionDays int    `json:"historyRetentionDays"`
 }
 
 // AIPairingDTO is the local-harness pairing block as the settings dialog shows it.
@@ -40,16 +45,66 @@ type AIPairingDTO struct {
 
 func DTOToAISettings(dto AISettingsDTO) domain.AISettings {
 	return domain.AISettings{
-		Enabled:             dto.Enabled,
-		Dialect:             dto.Dialect,
-		ConfirmationMode:    dto.ConfirmationMode,
-		ChatScope:           dto.ChatScope,
-		AllowNewConnections: dto.AllowNewConnections,
-		MCPRootEnabled:      dto.MCPRootEnabled,
-		BaseURL:             dto.BaseURL,
-		Model:               dto.Model,
-		GuardModel:          dto.GuardModel,
+		Enabled:              dto.Enabled,
+		Dialect:              dto.Dialect,
+		ConfirmationMode:     dto.ConfirmationMode,
+		ChatScope:            dto.ChatScope,
+		AllowNewConnections:  dto.AllowNewConnections,
+		MCPRootEnabled:       dto.MCPRootEnabled,
+		BaseURL:              dto.BaseURL,
+		Model:                dto.Model,
+		GuardModel:           dto.GuardModel,
+		HistoryRetentionDays: dto.HistoryRetentionDays,
 	}
+}
+
+// AIChatSummaryDTO is one row of the saved-conversation history dialog. It carries a preview, not
+// the transcript: the dialog lists conversations to pick one, and shipping every saved message to
+// list them would put the whole history file in front of the webview for a screen that shows a
+// line each. UpdatedAt is RFC3339 so the frontend can render "today" versus an absolute date
+// without parsing two shapes.
+type AIChatSummaryDTO struct {
+	ChatID         string `json:"chatId"`
+	SessionID      string `json:"sessionId"`
+	ConnectionName string `json:"connectionName,omitempty"`
+	UpdatedAt      string `json:"updatedAt"`
+	Preview        string `json:"preview"`
+	MessageCount   int    `json:"messageCount"`
+}
+
+// aiHistoryPreviewRunes bounds the preview: long enough to recognise a conversation by its first
+// line, short enough that the row stays a row.
+const aiHistoryPreviewRunes = 120
+
+func aiChatRecordsToSummaries(records []domain.AIChatRecord) []AIChatSummaryDTO {
+	out := make([]AIChatSummaryDTO, 0, len(records))
+	for _, rec := range records {
+		out = append(out, AIChatSummaryDTO{
+			ChatID:         rec.ChatID,
+			SessionID:      rec.SessionID,
+			ConnectionName: rec.ConnectionName,
+			UpdatedAt:      rec.UpdatedAt.Format(time.RFC3339),
+			Preview:        aiHistoryPreview(rec),
+			MessageCount:   len(rec.Messages),
+		})
+	}
+	return out
+}
+
+// aiHistoryPreview is the first user line, cut on runes so the cut cannot split a multibyte
+// character the way aiEventDetail's bound exists to prevent.
+func aiHistoryPreview(rec domain.AIChatRecord) string {
+	for _, m := range rec.Messages {
+		if m.Role != "user" {
+			continue
+		}
+		runes := []rune(m.Content)
+		if len(runes) <= aiHistoryPreviewRunes {
+			return m.Content
+		}
+		return string(runes[:aiHistoryPreviewRunes])
+	}
+	return ""
 }
 
 // AIToolCallDTO is one call the model asked for, replayed back so the panel can show what an

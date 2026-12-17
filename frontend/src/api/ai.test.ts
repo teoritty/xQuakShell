@@ -11,7 +11,9 @@ import {
   cancelAIChatRpc,
   isAIChatCancelledError,
   isAIConfirmGoneMessage,
+  listAIChatHistoryRpc,
   loadAIChatHistoryRpc,
+  restoreAIChatRpc,
   resolveAIConfirmRpc,
   sendAIMessageRpc,
 } from './ai';
@@ -26,14 +28,15 @@ async function run() {
   setGateway(fake);
   lastError.set(null);
 
-  // The send carries the chat id, the empty target session, the text and the local pane path - in
-  // that order, because the backend signature is (chatID, sessionID, text, localRoot).
-  await sendAIMessageRpc('ai-s1-abc123', '', 'list files', '/home/user/project');
+  // The send carries the chat id, the target session, the text and the local pane path - in that
+  // order, because the backend signature is (chatID, sessionID, text, localRoot). The session is
+  // named with a value rather than '' so no reader mistakes an empty target for the contract.
+  await sendAIMessageRpc('ai-s1-abc123', 's-1', 'list files', '/home/user/project');
   let call = fake.calls.find((c) => c.method === 'AISendMessage');
   assert(!!call, 'AISendMessage called');
   assert(
-    call!.args[0] === 'ai-s1-abc123' && call!.args[1] === '' && call!.args[2] === 'list files' && call!.args[3] === '/home/user/project',
-    'AISendMessage gets (chatId, empty target session, text, localRoot) in that order'
+    call!.args[0] === 'ai-s1-abc123' && call!.args[1] === 's-1' && call!.args[2] === 'list files' && call!.args[3] === '/home/user/project',
+    'AISendMessage gets (chatId, target session, text, localRoot) in that order'
   );
   assert(get(lastError) === null, 'a successful send reports nothing');
 
@@ -115,6 +118,48 @@ async function run() {
   // must fail here rather than quietly turn a stop into an error line.
   assert(isAIChatCancelledError(new Error('the message was cancelled')), 'a cancelled send is recognised as a stop');
   assert(!isAIChatCancelledError(new Error(AI_CHAT_BUSY_MESSAGE)), 'a busy chat is not a cancelled send');
+
+  // The history list rethrows with the failure shown only to the dialog: an empty list is a real
+  // answer the caller gets from the resolved promise, so rethrowing is what keeps "no chats" and
+  // "cannot read chats" from collapsing into the same thing.
+  fake = createFakeGateway();
+  fake.program('AIChatHistoryList', [{ chatId: 'old-1', sessionId: 's-1', updatedAt: '2026-11-11T10:00:00Z', preview: 'x', messageCount: 2 }]);
+  setGateway(fake);
+  lastError.set(null);
+  assert((await listAIChatHistoryRpc()).length === 1, 'the saved list crosses the bridge');
+  fake = createFakeGateway();
+  fake.program('AIChatHistoryList', () => {
+    throw new Error('the AI operation failed');
+  });
+  setGateway(fake);
+  lastError.set(null);
+  let listThrew = false;
+  try {
+    await listAIChatHistoryRpc();
+  } catch {
+    listThrew = true;
+  }
+  assert(listThrew, 'a failed list rethrows rather than masquerading as empty');
+  assert(get(lastError) === null, 'and the dialog owns the message, not a toast');
+
+  // Restore rethrows the backend's sentence and stays out of the toast channel; the actions layer
+  // decides where it is shown.
+  fake = createFakeGateway();
+  fake.program('AIRestoreChat', () => {
+    throw new Error('that saved chat is no longer in the history');
+  });
+  setGateway(fake);
+  lastError.set(null);
+  let restoreThrew = false;
+  try {
+    await restoreAIChatRpc('c1', 'gone');
+  } catch {
+    restoreThrew = true;
+  }
+  assert(restoreThrew, 'a failed restore reaches the caller');
+  assert(get(lastError) === null, 'without also raising a toast');
+  const restoreCall = fake.calls.find((c) => c.method === 'AIRestoreChat')!;
+  assert(restoreCall.args[0] === 'c1' && restoreCall.args[1] === 'gone', 'open chat first, saved chat second - the argument order is the contract');
 
   console.log('ai.test.ts passed');
 }

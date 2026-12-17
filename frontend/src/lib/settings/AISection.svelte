@@ -198,6 +198,19 @@
       </label>
       <p class="setting-hint">{$t('settings.ai.guardModel.hint')}</p>
 
+      <!-- The retention window belongs to the AI section and saves through it, like the rest of
+           the section; the four values are the closed set the backend clamps to. -->
+      <label class="setting-row">
+        <span>{$t('settings.ai.retention')}</span>
+        <select bind:value={draft.aiHistoryRetentionDays} disabled={busy} on:change={() => save()}>
+          <option value={30}>{$t('settings.ai.retention.30')}</option>
+          <option value={90}>{$t('settings.ai.retention.90')}</option>
+          <option value={180}>{$t('settings.ai.retention.180')}</option>
+          <option value={-1}>{$t('settings.ai.retention.never')}</option>
+        </select>
+      </label>
+      <p class="setting-hint">{$t('settings.ai.retention.hint')}</p>
+
       <div class="key-block">
         <span class="key-label">{$t('settings.ai.key')}</span>
         <p class="setting-hint">

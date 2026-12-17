@@ -6,6 +6,7 @@
 // they decide locally is only *where* it is shown: a failed send belongs in the composer the user is
 // looking at, and an answer that reached a request somebody else already answered is not news.
 import { callBackend, callBackendVoid } from '../backend/callBackend';
+import type { AIChatSummaryDTO } from '../backend/gateway';
 import type { AIHistoryMessage } from '../lib/ai/chatState';
 
 /** Refusal of a second send while the first one is still running. */
@@ -78,6 +79,34 @@ export async function cancelAIChatRpc(chatId: string): Promise<void> {
  */
 export async function loadAIChatHistoryRpc(chatId: string): Promise<AIHistoryMessage[]> {
   return callBackend('AI chat history', [], (app) => app.AIChatHistory(chatId));
+}
+
+/** One saved conversation as the history dialog lists it (AIChatSummaryDTO). */
+export type AIChatSummary = AIChatSummaryDTO;
+
+/**
+ * The saved conversations, newest first. An empty list is a real answer; the wrapper distinguishes
+ * it from a failed read by rethrowing, so the dialog can say "no saved chats" only when that is
+ * what happened.
+ */
+export async function listAIChatHistoryRpc(): Promise<AIChatSummary[]> {
+  return callBackend('AI chat history list', [], (app) => app.AIChatHistoryList(), {
+    rethrow: true,
+    // The dialog raises the failure next to the list it could not fill; a toast would only
+    // compete with it.
+    silence: () => true,
+  });
+}
+
+/**
+ * Puts a saved conversation into the open chat. Rethrows so the dialog can name the row it failed
+ * on; a busy chat and a vanished saved chat each come back as their own sentence from Go.
+ */
+export async function restoreAIChatRpc(chatId: string, savedChatId: string): Promise<void> {
+  return callBackendVoid('Restore AI chat', (app) => app.AIRestoreChat(chatId, savedChatId), {
+    rethrow: true,
+    silence: () => true,
+  });
 }
 
 /**

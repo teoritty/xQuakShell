@@ -66,6 +66,7 @@ export interface AppSettings {
   aiBaseUrl: string;
   aiModel: string;
   aiGuardModel: string;
+  aiHistoryRetentionDays: number;
   // What the endpoint key is allowed to be known by: that one exists, and a tail short enough to
   // tell two of them apart. The key itself has no field here in either direction - settings
   // round-trip through this shape, so a credential field in it would be a credential in the
@@ -167,6 +168,8 @@ export interface AISettingsSection {
   baseUrl: string;
   model: string;
   guardModel: string;
+  /** Days saved chat transcripts are kept; -1 is "never delete". The backend clamps anything else. */
+  historyRetentionDays: number;
 }
 
 // Unlike plugin settings, the AI save RPC carries no result DTO with a reauthRequired flag, so the

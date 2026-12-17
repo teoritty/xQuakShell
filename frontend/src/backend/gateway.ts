@@ -38,6 +38,19 @@ export interface PluginSourceDTO {
   lastFetchedAt?: string;
 }
 
+// Mirrors internal/presentation/wails/AIChatSummaryDTO - one row of the saved-chat history
+// dialog. Hand-written like the other DTO mirrors here: the generated models.ts is regenerated
+// wholesale, and this is the shape the compiler checks the dialog against. A summary deliberately
+// has no transcript field; the restore RPC is what carries messages back.
+export interface AIChatSummaryDTO {
+  chatId: string;
+  sessionId: string;
+  connectionName?: string;
+  updatedAt: string;
+  preview: string;
+  messageCount: number;
+}
+
 // --- Transfer conflict planning (FileZilla-style existing-file handling) ---
 // Mirrors the Go DTOs in internal/presentation/wails/dto_transfers.go. Defined
 // here (the backend seam) rather than in api/ so the dependency direction stays
@@ -100,7 +113,11 @@ export interface AppGateway extends SyncGateway, TeamGateway {
 
   AIChatHistory(arg1: string): Promise<Array<wails.MessageDTO>>;
 
+  AIChatHistoryList(): Promise<Array<AIChatSummaryDTO>>;
+
   AIResolveConfirm(arg1: string, arg2: string, arg3: boolean): Promise<void>;
+
+  AIRestoreChat(arg1: string, arg2: string): Promise<void>;
 
   AISendMessage(arg1: string, arg2: string, arg3: string, arg4: string): Promise<void>;
 

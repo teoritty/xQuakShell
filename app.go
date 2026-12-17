@@ -221,6 +221,14 @@ func (a *App) AIChatHistory(chatID string) []presentation.MessageDTO {
 	return a.api.AIChatHistory(chatID)
 }
 
+func (a *App) AIChatHistoryList() ([]presentation.AIChatSummaryDTO, error) {
+	return a.api.AIChatHistoryList()
+}
+
+func (a *App) AIRestoreChat(chatID, savedChatID string) error {
+	return a.api.AIRestoreChat(chatID, savedChatID)
+}
+
 func (a *App) AIResolveConfirm(sessionID, requestID string, allow bool) error {
 	return a.api.AIResolveConfirm(sessionID, requestID, allow)
 }

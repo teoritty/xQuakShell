@@ -74,6 +74,7 @@ function settings(overrides: Partial<AppSettings>): AppSettings {
     aiBaseUrl: 'https://gw.example/v1',
     aiModel: 'some-model',
     aiGuardModel: 'some-guard',
+    aiHistoryRetentionDays: 90,
     aiKeySet: true,
     aiKeyHint: '…9f2c',
   }));
@@ -83,6 +84,7 @@ function settings(overrides: Partial<AppSettings>): AppSettings {
   assert.equal(savedAI.aiBaseUrl, 'https://gw.example/v1', 'aiBaseUrl must survive the save payload');
   assert.equal(savedAI.aiKeyHint, '…9f2c', 'the key hint must survive; it is how the dialog names the stored key');
   assert.equal(savedAI.aiModel, 'some-model', 'aiModel must survive the save payload');
+  assert.equal(savedAI.aiHistoryRetentionDays, 90, 'the retention window must survive the save payload');
 
   // `??` vs `||` again, on the fields where empty or false is a real value: an empty base URL means
   // "the provider's public endpoint", and AI-off must not fall back to the on state of another read.

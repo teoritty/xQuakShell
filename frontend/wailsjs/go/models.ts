@@ -1,15 +1,37 @@
 export namespace wails {
-
+	
+	export class AIChatSummaryDTO {
+	    chatId: string;
+	    sessionId: string;
+	    connectionName?: string;
+	    updatedAt: string;
+	    preview: string;
+	    messageCount: number;
+	
+	    static createFrom(source: any = {}) {
+	        return new AIChatSummaryDTO(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.chatId = source["chatId"];
+	        this.sessionId = source["sessionId"];
+	        this.connectionName = source["connectionName"];
+	        this.updatedAt = source["updatedAt"];
+	        this.preview = source["preview"];
+	        this.messageCount = source["messageCount"];
+	    }
+	}
 	export class AIPairingDTO {
 	    mcpRootEnabled: boolean;
 	    endpointFile: string;
 	    token: string;
 	    snippet: string;
-
+	
 	    static createFrom(source: any = {}) {
 	        return new AIPairingDTO(source);
 	    }
-
+	
 	    constructor(source: any = {}) {
 	        if ('string' === typeof source) source = JSON.parse(source);
 	        this.mcpRootEnabled = source["mcpRootEnabled"];
@@ -28,6 +50,7 @@ export namespace wails {
 	    baseUrl: string;
 	    model: string;
 	    guardModel: string;
+	    historyRetentionDays: number;
 	
 	    static createFrom(source: any = {}) {
 	        return new AISettingsDTO(source);
@@ -44,6 +67,7 @@ export namespace wails {
 	        this.baseUrl = source["baseUrl"];
 	        this.model = source["model"];
 	        this.guardModel = source["guardModel"];
+	        this.historyRetentionDays = source["historyRetentionDays"];
 	    }
 	}
 	export class AIToolCallDTO {
@@ -145,6 +169,7 @@ export namespace wails {
 	    aiBaseUrl: string;
 	    aiModel: string;
 	    aiGuardModel: string;
+	    aiHistoryRetentionDays: number;
 	    aiKeySet: boolean;
 	    aiKeyHint: string;
 	
@@ -204,6 +229,7 @@ export namespace wails {
 	        this.aiBaseUrl = source["aiBaseUrl"];
 	        this.aiModel = source["aiModel"];
 	        this.aiGuardModel = source["aiGuardModel"];
+	        this.aiHistoryRetentionDays = source["aiHistoryRetentionDays"];
 	        this.aiKeySet = source["aiKeySet"];
 	        this.aiKeyHint = source["aiKeyHint"];
 	    }

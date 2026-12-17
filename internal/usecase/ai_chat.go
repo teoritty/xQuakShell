@@ -41,18 +41,24 @@ type AIChatServiceConfig struct {
 	Settings  *SettingsService
 	NewClient func(dialect string) (domain.AIClient, error)
 	Emit      func(domain.AIEvent)
+	// History is optional: a chat without a store works fully, it just cannot be picked up
+	// after the panel closes. The composition root passes nil (with a logged reason) when the
+	// data directory itself could not be opened.
+	History domain.AIChatHistoryStore
 }
 
 // AIChatService runs the agent loop for the in-app chat door: user text in, broker-routed tool
 // calls out, domain.AIEvent steps streamed back as they happen. Transcripts live in memory per
 // chat id and are never written to the vault - a record of everything a model said is not
-// connection material, and the durable evidence of what actually happened is the audit row behind
-// each tool call.
+// connection material. Finished conversations do go to a plain file in the data directory, which
+// is the product owner's stated compromise over the vault (see domain.AIChatRecord), and the durable
+// evidence of what actually happened stays the audit row behind each tool call either way.
 type AIChatService struct {
 	broker    *AIBroker
 	settings  *SettingsService
 	newClient func(dialect string) (domain.AIClient, error)
 	emit      func(domain.AIEvent)
+	history   domain.AIChatHistoryStore
 
 	mu        sync.Mutex
 	histories map[string][]domain.AIMessage
@@ -71,6 +77,7 @@ func NewAIChatService(cfg AIChatServiceConfig) *AIChatService {
 		emit:      emit,
 		histories: make(map[string][]domain.AIMessage),
 		cancels:   make(map[string]context.CancelFunc),
+		history:   cfg.History,
 	}
 }
 
@@ -111,7 +118,9 @@ func (s *AIChatService) Send(ctx context.Context, chatID string, o domain.AIOrig
 
 	s.appendHistory(chatID, domain.AIMessage{Role: "user", Content: userText})
 	s.emitEvent(chatID, domain.AIEventStart, "", userText, nil)
-	return s.runLoop(runCtx, chatID, o, creds, client)
+	err = s.runLoop(runCtx, chatID, o, creds, client)
+	s.persistChat(chatID, o)
+	return err
 }
 
 // History returns the transcript of one chat. The copy is not hygiene for its own sake: whatever

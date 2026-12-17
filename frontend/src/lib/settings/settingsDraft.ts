@@ -75,6 +75,7 @@ export interface SettingsDraft {
   aiBaseUrl: string;
   aiModel: string;
   aiGuardModel: string;
+  aiHistoryRetentionDays: number;
   aiKeySet: boolean;
   aiKeyHint: string;
 }
@@ -139,6 +140,9 @@ export function defaultSettingsDraft(): SettingsDraft {
     aiBaseUrl: '',
     aiModel: '',
     aiGuardModel: '',
+    // Mirrors domain.AIHistoryDefaultDays; a vault that predates the field reads back 0 and the
+    // backend normalizes that to the same month, so the dialog and the store agree either way.
+    aiHistoryRetentionDays: 30,
     aiKeySet: false,
     aiKeyHint: '',
   };
@@ -213,6 +217,7 @@ export function draftFromSettings(s: AppSettings | null): SettingsDraft {
     aiBaseUrl: s.aiBaseUrl ?? d.aiBaseUrl,
     aiModel: s.aiModel ?? d.aiModel,
     aiGuardModel: s.aiGuardModel ?? d.aiGuardModel,
+    aiHistoryRetentionDays: s.aiHistoryRetentionDays ?? d.aiHistoryRetentionDays,
     aiKeySet: s.aiKeySet ?? d.aiKeySet,
     aiKeyHint: s.aiKeyHint ?? d.aiKeyHint,
   };
@@ -244,6 +249,7 @@ export type AIDraftFields = Pick<
   SettingsDraft,
   | 'aiEnabled' | 'aiDialect' | 'aiConfirmationMode' | 'aiChatScope'
   | 'aiAllowNewConnections' | 'aiMcpRootEnabled' | 'aiBaseUrl' | 'aiModel' | 'aiGuardModel'
+  | 'aiHistoryRetentionDays'
 >;
 
 /** The AI slice of the draft, for remembering what was last saved and for putting a refused change back. */
@@ -258,6 +264,7 @@ export function aiDraftFields(d: SettingsDraft): AIDraftFields {
     aiBaseUrl: d.aiBaseUrl,
     aiModel: d.aiModel,
     aiGuardModel: d.aiGuardModel,
+    aiHistoryRetentionDays: d.aiHistoryRetentionDays,
   };
 }
 
@@ -273,6 +280,7 @@ export function aiSectionFromDraft(d: SettingsDraft): AISettingsSection {
     baseUrl: d.aiBaseUrl,
     model: d.aiModel,
     guardModel: d.aiGuardModel,
+    historyRetentionDays: d.aiHistoryRetentionDays,
   };
 }
 

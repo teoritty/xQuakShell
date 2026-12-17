@@ -4,12 +4,19 @@ import { writable } from 'svelte/store';
 import {
   cancelAIChatRpc,
   isAIChatCancelledError,
+  listAIChatHistoryRpc,
   loadAIChatHistoryRpc,
   resolveAIConfirmRpc,
+  restoreAIChatRpc,
   sendAIMessageRpc,
 } from '../api/ai';
+import type { AIChatSummary } from '../api/ai';
 import { dropAIConfirm } from '../stores/aiConfirmState';
-import type { AIHistoryMessage } from '../lib/ai/chatState';
+import { setAITranscriptRows } from '../stores/aiChatState';
+import { historyToRows, type AIHistoryMessage } from '../lib/ai/chatState';
+
+// Re-exported so the history dialog can name the row type without reaching past the action layer.
+export type { AIChatSummary };
 import { getSettings } from './settingsActions';
 
 /** Whether the AI feature is on; the panel's header button renders only when it is. */
@@ -36,13 +43,16 @@ export async function refreshAIFeatureEnabled(): Promise<boolean> {
  */
 export async function sendAIChat(
   chatId: string,
+  sessionId: string,
   text: string,
   localRoot: string,
 ): Promise<string> {
   try {
-    // The target session stays empty: the chat acts through the session it was asked in, and only
-    // the chat-scope setting in the backend decides how far that reach goes.
-    await sendAIMessageRpc(chatId, '', text, localRoot);
+    // The panel's own session is the binding the backend authorises through: its scope check reads
+    // it before the chat-scope setting, so an empty target here is refused as "no target named"
+    // whatever the settings allow, and the model's tools could only ever reach a session the user
+    // had to name explicitly.
+    await sendAIMessageRpc(chatId, sessionId, text, localRoot);
     return '';
   } catch (e) {
     if (isAIChatCancelledError(e)) return '';
@@ -79,4 +89,28 @@ export async function answerAIConfirm(sessionId: string, requestId: string, allo
 /** The unbounded tool outputs of one chat, for the rows whose event summary was cut. */
 export async function loadAIChatHistory(chatId: string): Promise<AIHistoryMessage[]> {
   return loadAIChatHistoryRpc(chatId);
+}
+
+/** The saved conversations for the history dialog, newest first. Failures rethrow to the dialog. */
+export async function listAIChats(): Promise<AIChatSummary[]> {
+  return listAIChatHistoryRpc();
+}
+
+/**
+ * Puts a saved conversation into the open chat and repoints the panel at it.
+ *
+ * The rows come back from the backend rather than from the dialog's summary: the summary is one
+ * preview line, the backend transcript is the pairing-complete conversation the next send will
+ * replay, and rendering anything else would show the user something the model will not see.
+ * Returns the empty string on success, the sentence to show otherwise.
+ */
+export async function restoreAIChat(chatId: string, savedChatId: string): Promise<string> {
+  try {
+    await restoreAIChatRpc(chatId, savedChatId);
+  } catch (e) {
+    return e instanceof Error ? e.message : String(e);
+  }
+  const messages = await loadAIChatHistoryRpc(chatId);
+  setAITranscriptRows(chatId, historyToRows(messages));
+  return '';
 }

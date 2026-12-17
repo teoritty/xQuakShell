@@ -9,6 +9,7 @@ import {
   emptyAIChatState,
   fullToolOutput,
   hasFullToolOutput,
+  historyToRows,
   type AIChatEvent,
   type AIChatState,
   type AIRow,
@@ -170,5 +171,60 @@ assert.equal(hasFullToolOutput([], rowsForFull, 1), false, 'an empty history cov
 assert.equal(hasFullToolOutput(history, [row({ seq: 1, kind: 'user', detail: 'x' })], 1), false, 'a non-tool row is never covered');
 assert.equal(fullToolOutput(history, rowsForFull, 4), '', 'a row that is not there has no output');
 assert.equal(fullToolOutput(history, [row({ seq: 1, kind: 'user', detail: 'x' })], 1), '', 'a non-tool row has no output');
+
+// historyToRows: a restored conversation has no event stream, so the rows come from the saved
+// transcript. The pairing has to land exactly like the event-built one - an asking turn becomes a
+// tool row per call, and the following tool result fills it in call order - or the restored chat
+// renders one conversation while the next send replays another.
+const restored = historyToRows([
+  { role: 'user', content: 'list files' },
+  { role: 'assistant', content: '', toolCalls: [{ id: 'id_a', name: 'exec', argsJson: '{"command":"ls"}' }] },
+  { role: 'tool', content: 'afile', toolCallId: 'id_a', toolName: 'exec' },
+  { role: 'assistant', content: 'one file' },
+]);
+assert.equal(restored.length, 3, 'user + answered tool row + answer');
+assert.deepEqual(
+  restored.map((r) => r.kind),
+  ['user', 'tool', 'answer'],
+  'the saved roles become the panel row kinds'
+);
+assert.equal(restored[1].detail, 'afile', 'the tool result fills the asking turn row, not the args');
+assert.equal(restored[1].status, 'done', 'a saved result is finished, never a spinner');
+assert.equal(restored[2].detail, 'one file', 'the assistant prose is an answer row');
+
+// The nth-row pairing fullToolOutput relies on has to survive restore too: same tool names, same
+// positions, so expanding a restored row reads the same entry.
+assert.equal(fullToolOutput([{ role: 'tool', content: 'afile', toolName: 'exec' }], restored, restored[1].seq), 'afile', 'restored rows pair with the history the same way');
+
+// A batch of calls fills its rows in call order: the loop ran them that way, and fullToolOutput's
+// nth-position pairing relies on the rows staying in that order too.
+const twoCalls = historyToRows([
+  { role: 'assistant', content: '', toolCalls: [{ id: 'id_1', name: 'exec', argsJson: '{}' }, { id: 'id_2', name: 'exec', argsJson: '{}' }] },
+  { role: 'tool', content: 'first result', toolCallId: 'id_1', toolName: 'exec' },
+  { role: 'tool', content: 'second result', toolCallId: 'id_2', toolName: 'exec' },
+]);
+assert.equal(twoCalls[0].detail, 'first result', 'the first result fills the first call, not the last');
+assert.equal(twoCalls[1].detail, 'second result', 'and the second fills the second');
+
+// A declined result keeps its refusal colour, and a failed one its failure - classifyToolResult
+// runs over saved text exactly as over event text.
+const declined = historyToRows([
+  { role: 'assistant', content: '', toolCalls: [{ id: 'id_b', name: 'upload', argsJson: '{}' }] },
+  { role: 'tool', content: '{"error":"the user declined this AI action"}', toolCallId: 'id_b', toolName: 'upload' },
+]);
+assert.equal(declined[0].status, 'declined', 'a saved refusal still reads as declined');
+
+// A transcript cut mid-cancel could end with an unanswered call; it must not render as running.
+const orphaned = historyToRows([
+  { role: 'assistant', content: '', toolCalls: [{ id: 'id_c', name: 'exec', argsJson: '{"command":"sleep 100"}' }] },
+]);
+assert.equal(orphaned.length, 1, 'the unanswered call is still a row');
+assert.equal(orphaned[0].status, 'done', 'an unanswered saved call never spins forever');
+
+// A bare tool message with no asking turn above it (a transcript that started at a tool role)
+// becomes its own row rather than a silent loss.
+const bare = historyToRows([{ role: 'tool', content: 'stray', toolCallId: 'zz', toolName: 'exec' }]);
+assert.equal(bare.length, 1, 'a stray tool result still renders');
+assert.equal(bare[0].tool, 'exec', 'named by its own toolName field');
 
 console.log('chatState.test.ts passed');

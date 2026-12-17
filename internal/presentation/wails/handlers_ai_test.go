@@ -127,6 +127,12 @@ type emitEvent struct {
 }
 
 func newAIHarness(t *testing.T, vault *aiOpenVault, newClient func(string) (domain.AIClient, error)) *aiHarness {
+	return newAIHarnessStore(t, vault, newClient, nil)
+}
+
+// newAIHarnessStore is the same harness with the optional chat-history store wired, so the
+// history RPCs run against a real store instead of against a service with no way to answer them.
+func newAIHarnessStore(t *testing.T, vault *aiOpenVault, newClient func(string) (domain.AIClient, error), store domain.AIChatHistoryStore) *aiHarness {
 	t.Helper()
 	settings := usecase.NewSettingsService(vault, nil, nil)
 	confirm := &usecase.AIConfirmPrompts{}
@@ -146,6 +152,7 @@ func newAIHarness(t *testing.T, vault *aiOpenVault, newClient func(string) (doma
 		Settings:  settings,
 		NewClient: newClient,
 		Emit:      api.EmitAIChat,
+		History:   store,
 	})
 	h := &aiHarness{api: api, vault: vault, audit: auditRepo}
 	h.captureEvents()

@@ -94,24 +94,49 @@ func TestAISettingsNormalized(t *testing.T) {
 	}
 }
 
-// Normalization is allowed to change the three enum fields and nothing else. A normalization that
-// quietly cleared BaseURL or Model would show the user a saved setting in the dialog and send a
-// different one to the broker, which is the kind of bug that reads as a flaky provider.
+// Normalization is allowed to change the three enum fields and the retention window, and nothing
+// else. A normalization that quietly cleared BaseURL or Model would show the user a saved setting
+// in the dialog and send a different one to the broker, which is the kind of bug that reads as a
+// flaky provider.
 func TestAISettingsNormalizedKeepsEverythingElse(t *testing.T) {
 	in := AISettings{
-		Enabled:             true,
-		AllowNewConnections: true,
-		MCPRootEnabled:      true,
-		BaseURL:             "https://gateway.example/v1",
-		Model:               "some-model",
-		GuardModel:          "some-guard-model",
+		Enabled:              true,
+		AllowNewConnections:  true,
+		MCPRootEnabled:       true,
+		BaseURL:              "https://gateway.example/v1",
+		Model:                "some-model",
+		GuardModel:           "some-guard-model",
+		HistoryRetentionDays: 90,
 	}
 	want := in
 	want.Dialect = AIDialectOpenAI
 	want.ConfirmationMode = AIConfirmStrict
 	want.ChatScope = AIChatScopeCurrent
 	if got := in.Normalized(); got != want {
-		t.Errorf("normalized settings = %+v, want the input's own values with only the three enums defaulted: %+v", got, want)
+		t.Errorf("normalized settings = %+v, want the input's own values with only the enums and the unset retention defaulted: %+v", got, want)
+	}
+}
+
+// The retention window has exactly four values, and the clamp matters beyond tidiness: every vault
+// written before the field existed decodes it as 0, and 0 must become the default month - not
+// "never prune", and not a window that would delete the history a user expects to still be there.
+func TestAISettingsNormalizedClampsHistoryRetention(t *testing.T) {
+	cases := []struct {
+		name       string
+		in, want   int
+	}{
+		{"an older vault's zero becomes the default window", 0, AIHistoryDefaultDays},
+		{"never survives untouched", AIHistoryNever, AIHistoryNever},
+		{"90 days survives untouched", 90, 90},
+		{"180 days survives untouched", 180, 180},
+		{"an unlisted window falls back to the default", 45, AIHistoryDefaultDays},
+		{"a negative other than never falls back too", -7, AIHistoryDefaultDays},
+	}
+	for _, tc := range cases {
+		got := AISettings{HistoryRetentionDays: tc.in}.Normalized().HistoryRetentionDays
+		if got != tc.want {
+			t.Errorf("%s: retention = %d, want %d", tc.name, got, tc.want)
+		}
 	}
 }
 

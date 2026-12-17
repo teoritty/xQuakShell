@@ -127,6 +127,10 @@ export interface AIHistoryMessage {
   role: string;
   content: string;
   toolName?: string;
+  /** Id of the call this tool result answers (MessageDTO pairing fields). */
+  toolCallId?: string;
+  /** The calls an asking assistant turn requested, in the order their results follow. */
+  toolCalls?: { id: string; name: string; argsJson?: string }[];
 }
 
 /**
@@ -156,4 +160,47 @@ export function fullToolOutput(history: AIHistoryMessage[], rows: AIRow[], seq: 
   const nth = rows.filter((r) => r.kind === 'tool' && r.tool === target.tool && r.seq <= target.seq).length - 1;
   const results = history.filter((m) => m.role === 'tool' && (m.toolName ?? '') === target.tool);
   return results[nth]?.content ?? '';
+}
+
+/**
+ * Rows for a transcript read back whole - a restored conversation has no event stream behind it.
+ *
+ * The pairing follows the loop's own order: an asking turn names its calls, and the loop appended
+ * their results immediately after in call order, so each following tool message fills the next open
+ * row of that turn. The rows this produces pair with fullToolOutput exactly like event-built ones
+ * do - same tool names in the same positions - so expanding a restored tool row reads the same
+ * entry it would have if the chat had never left memory.
+ */
+export function historyToRows(messages: AIHistoryMessage[]): AIRow[] {
+  const rows: AIRow[] = [];
+  const openCalls: AIRow[] = [];
+  for (const m of messages) {
+    if (m.role === 'user') {
+      rows.push(row(rows.length + 1, 'user', '', m.content, ''));
+      continue;
+    }
+    if (m.role === 'assistant') {
+      for (const call of m.toolCalls ?? []) {
+        const callRow = row(rows.length + 1, 'tool', call.name, call.argsJson ?? '', 'running');
+        rows.push(callRow);
+        openCalls.push(callRow);
+      }
+      if (m.content) rows.push(row(rows.length + 1, 'answer', '', m.content, ''));
+      continue;
+    }
+    if (m.role === 'tool') {
+      const status = classifyToolResult(m.content);
+      const target = openCalls.shift();
+      if (target) {
+        target.detail = m.content;
+        target.status = status;
+      } else {
+        rows.push(row(rows.length + 1, 'tool', m.toolName ?? '', m.content, status));
+      }
+    }
+  }
+  // A transcript saved mid-cancel could end with a call that never got a result; rendering it as
+  // still running would put a spinner in a finished conversation.
+  for (const orphan of openCalls) orphan.status = 'done';
+  return rows;
 }

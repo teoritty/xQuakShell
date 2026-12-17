@@ -151,7 +151,13 @@ type aiChatHarness struct {
 }
 
 func newAIChatHarness(ai domain.AISettings) *aiChatHarness {
-	spy := newAISpySessions(domain.ConnectionSession{SessionID: "s-1", State: domain.SessionReady})
+	return newAIChatHarnessStore(ai, nil)
+}
+
+// newAIChatHarnessStore is the same harness with the optional history store wired, so the
+// persistence half of the chat runs against the loop rather than against a mock of itself.
+func newAIChatHarnessStore(ai domain.AISettings, store domain.AIChatHistoryStore) *aiChatHarness {
+	spy := newAISpySessions(domain.ConnectionSession{SessionID: "s-1", ConnectionName: "web", State: domain.SessionReady})
 	h := &aiChatHarness{
 		vault:    newAITestVault(ai),
 		sessions: &aiChatSessions{aiSpySessions: spy, execResult: domain.AIExecResult{Output: "afile\n", ExitCode: 3, Truncated: false}},
@@ -168,6 +174,7 @@ func newAIChatHarness(ai domain.AISettings) *aiChatHarness {
 		Settings:  settings,
 		NewClient: func(string) (domain.AIClient, error) { return h.client, nil },
 		Emit:      h.events.emit,
+		History:   store,
 	})
 	return h
 }
@@ -542,14 +549,15 @@ func TestToolCallWithoutASessionIDRunsOnTheDoorsOwnSession(t *testing.T) {
 func TestToolDefsReuseTheBrokerToolNamesAndCarryValidSchemas(t *testing.T) {
 	defs := AIToolDefs()
 	want := map[string]bool{
-		aiToolExec:         false,
-		aiToolRemoteList:   false,
-		aiToolRemoteRead:   false,
-		aiToolUpload:       false,
-		aiToolDownload:     false,
-		aiToolOpenSession:  false,
-		aiToolCloseSession: false,
-		aiToolListTargets:  false,
+		aiToolExec:            false,
+		aiToolRemoteList:      false,
+		aiToolRemoteRead:      false,
+		aiToolUpload:          false,
+		aiToolDownload:        false,
+		aiToolOpenSession:     false,
+		aiToolCloseSession:    false,
+		aiToolListTargets:     false,
+		aiToolListConnections: false,
 	}
 	for _, def := range defs {
 		if _, tracked := want[def.Name]; !tracked {

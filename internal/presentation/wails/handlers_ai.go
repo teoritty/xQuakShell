@@ -26,6 +26,7 @@ var (
 	errAIChatNeedsInput = errors.New("AI chat needs a chat id and a message")
 	errAIChatNeedsID    = errors.New("AI chat needs a chat id")
 	errAIConfirmGone    = errors.New("no AI confirmation is waiting for that request")
+	errAIHistoryGone    = errors.New("that saved chat is no longer in the history")
 	errAIReauth         = errors.New("re-enter the master password to loosen the AI confirmation policy")
 	errAIOperation      = errors.New("the AI operation failed")
 )
@@ -118,6 +119,17 @@ func (a *AppAPI) SaveAISettings(ai AISettingsDTO, masterPassword string) error {
 	// because the row is about the setting, and a failure to bind a port does not undo the
 	// setting the user made.
 	a.SyncAIBridge()
+	// The retention window took effect with this save, so the history file is pruned to it now
+	// rather than at the next start: a user who shortens the window is asking for the old chats
+	// to be gone. The failure is a warning, not a failed save - the setting is applied, and a
+	// history file that will not open is not a reason to tell the user their save failed.
+	if a.aiChat != nil {
+		if removed, pruneErr := a.aiChat.PruneExpiredHistory(a.reqCtx()); pruneErr != nil {
+			slog.Warn("prune AI chat history after settings save", "err", pruneErr)
+		} else if removed > 0 {
+			slog.Info("pruned expired AI chat history", "removed", removed)
+		}
+	}
 	return nil
 }
 
@@ -183,8 +195,9 @@ func (a *AppAPI) AICancelChat(chatID string) error {
 	return nil
 }
 
-// AIChatHistory returns the transcript of one chat. It lives in memory only: the durable evidence
-// of what an agent did is the audit row behind each tool call, not a record of what a model said.
+// AIChatHistory returns the transcript of the open chat, in memory. Saved conversations are a
+// separate read (AIChatHistoryList); the durable evidence of what an agent did stays the audit row
+// behind each tool call either way.
 func (a *AppAPI) AIChatHistory(chatID string) []MessageDTO {
 	if a.aiChat == nil {
 		return nil
