@@ -17,7 +17,7 @@
     "ai.panel.confirm.question": "The assistant wants to run {tool}",
     "ai.panel.confirm.target": "Target: {label}",
     "ai.panel.declined": "Declined",
-    "ai.panel.empty.hint": "Works inside your open sessions. Every write asks you first.",
+    "ai.panel.empty.hint": "Make something great!",
     "ai.panel.empty.title": "Ask the assistant",
     "ai.panel.failed": "Failed",
     "ai.panel.hide": "Hide the AI assistant",

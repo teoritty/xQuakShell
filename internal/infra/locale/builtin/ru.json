@@ -17,7 +17,7 @@
     "ai.panel.confirm.question": "Ассистент хочет выполнить {tool}",
     "ai.panel.confirm.target": "Цель: {label}",
     "ai.panel.declined": "Отклонено",
-    "ai.panel.empty.hint": "Работает внутри ваших открытых подключений. Каждая запись — только с вашего разрешения.",
+    "ai.panel.empty.hint": "Создайте что-нибудь отличное!",
     "ai.panel.empty.title": "Спросите ассистента",
     "ai.panel.failed": "Сбой",
     "ai.panel.hide": "Скрыть ИИ-ассистента",

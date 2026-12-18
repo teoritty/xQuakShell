@@ -60,8 +60,8 @@ clear of it. Tool calls now read as human sentences with a state icon — *Looki
 connections…* with a spinner, then a check — and their arguments and full output expand behind a
 chevron. The view re-pins to the bottom the moment you send a message, and a pulsing thinking
 indicator marks the silent gaps of a running turn, so a slow answer never looks dropped. A fresh
-chat greets in the middle of the panel — a quiet sparkle over a short title and one line about
-what the assistant does — instead of a long paragraph pinned to the top of an empty screen.
+chat greets in the middle of the panel — a quiet sparkle over a short title and a friendly
+one-liner — instead of a long paragraph pinned to the top of an empty screen.
 
 **Detached windows.** Drag a tab — an SSH session with its file pane, a Telnet terminal, a VNC or
 RDP desktop, the local terminal, a plugin's log or console — out of the main window, and it opens
