@@ -165,6 +165,8 @@
     "files.newFolder": "Новая папка",
     "files.permissions": "Права доступа…",
     "files.remote.title": "Удалённые файлы",
+    "files.sftpUnavailable": "На этом сервере нет подсистемы SFTP — файловый браузер недоступен. Терминал работает штатно.",
+    "files.sftpUnavailable.timeout": "Сервер принял SFTP-запрос, но не запустил его — файловый браузер недоступен. Терминал работает штатно.",
     "files.sort.modTime": "Сортировать по дате",
     "files.sort.modTime.letter": "Д",
     "files.sort.name": "Сортировать по имени",

@@ -1,4 +1,4 @@
-import { writable } from 'svelte/store';
+import { writable, type Writable } from 'svelte/store';
 import { getRuntime } from '../backend/context';
 import {
   folders, connections, sessions, identities,
@@ -60,6 +60,28 @@ export function latchSftpReady(sessionId: string, initialPath = '/'): void {
   sftpReadyPaths.update((m) => {
     const next = new Map(m);
     next.set(sessionId, initialPath);
+    return next;
+  });
+}
+
+// SFTPUnavailable is the counterpart of SFTPReady: the backend says the file
+// browser will never come up, and why - "unavailable" (the server rejected the
+// subsystem) or "timeout" (it accepted the request and never started it, the
+// shape of an SSH-only server without sftp). The terminal is unaffected either
+// way; the file pane must stop waiting for a ready event that will never arrive
+// and say so, instead of spinning "Connecting SFTP..." forever.
+// Value = the reason code, mapped to copy by the pane.
+export const sftpUnavailability = writable<Map<string, string>>(new Map());
+
+// Drop one session from a per-session Map store, keeping the instance if the
+// session was not in it - a no-op update would still wake every subscriber.
+// The two sftp latches share this because both are cleared by both session-end
+// events, and a latch left behind would brand a future session's pane.
+function dropSessionFrom(store: Writable<Map<string, string>>, sessionId: string): void {
+  store.update((m) => {
+    if (!m.has(sessionId)) return m;
+    const next = new Map(m);
+    next.delete(sessionId);
     return next;
   });
 }
@@ -179,6 +201,25 @@ function subscribePing(rt: NonNullable<ReturnType<typeof getRuntime>>): void {
   });
 }
 
+// The file browser's two one-shot verdicts, kept together: SFTPReady says where
+// to open, SFTPUnavailable says why nothing will open. A pane needs both from
+// the latch stores, because either can fire while its component is unmounted.
+function subscribeFileBrowser(rt: NonNullable<ReturnType<typeof getRuntime>>): void {
+  rt.EventsOn('SFTPReady', (data: { sessionId: string; initialPath?: string }) => {
+    if (!data?.sessionId) return;
+    latchSftpReady(data.sessionId, data.initialPath || '/');
+  });
+
+  rt.EventsOn('SFTPUnavailable', (data: { sessionId: string; reason?: string }) => {
+    if (!data?.sessionId) return;
+    sftpUnavailability.update((m) => {
+      const next = new Map(m);
+      next.set(data.sessionId, data.reason || 'unavailable');
+      return next;
+    });
+  });
+}
+
 export function subscribeToEvents(): void {
   const rt = getRuntime();
   if (!rt) return;
@@ -186,20 +227,12 @@ export function subscribeToEvents(): void {
   subscribeTerminalOutput(rt);
   subscribeLocalTerminalLifecycle(rt);
   subscribePing(rt);
-
-  rt.EventsOn('SFTPReady', (data: { sessionId: string; initialPath?: string }) => {
-    if (!data?.sessionId) return;
-    latchSftpReady(data.sessionId, data.initialPath || '/');
-  });
+  subscribeFileBrowser(rt);
 
   rt.EventsOn('SessionStateChanged', (data: Session) => {
     if (data.state === 'closed') {
-      sftpReadyPaths.update(m => {
-        if (!m.has(data.sessionId)) return m;
-        const next = new Map(m);
-        next.delete(data.sessionId);
-        return next;
-      });
+      dropSessionFrom(sftpReadyPaths, data.sessionId);
+      dropSessionFrom(sftpUnavailability, data.sessionId);
       disposeTerminal(data.sessionId);
     }
     sessions.update(list => {
@@ -291,12 +324,8 @@ export function subscribeToEvents(): void {
     clearPendingTerminalOutput(data.sessionId);
     clearTerminalOutputConsumer(data.sessionId);
     disposeTerminal(data.sessionId);
-    sftpReadyPaths.update(m => {
-      if (!m.has(data.sessionId)) return m;
-      const next = new Map(m);
-      next.delete(data.sessionId);
-      return next;
-    });
+    dropSessionFrom(sftpReadyPaths, data.sessionId);
+    dropSessionFrom(sftpUnavailability, data.sessionId);
     sessions.update(list => list.filter(s => s.sessionId !== data.sessionId));
   });
 

@@ -6,7 +6,7 @@
   import { startUploadDrop } from '../actions/transferActions';
   import { getTempDir, openFileWithSystem, startFileWatch } from '../api/localFs';
   import { getSettings } from '../actions/settingsActions';
-  import { sftpReadyPaths } from '../events/subscribe';
+  import { sftpReadyPaths, sftpUnavailability } from '../events/subscribe';
   import { takeStagedPath } from '../terminal/tabSnapshot';
   import { editingFiles, transferCompleted } from '../stores/appState';
   import { registerOsDropZone, resolveOsDropTarget, isFileDrag, isInternalFileDrag } from './osFileDrop';
@@ -514,7 +514,7 @@
     {currentPath}
     {ready}
     {error}
-    connectingLabel="Connecting SFTP..."
+    connectingLabel={$sftpUnavailability.has(sessionId) ? $t($sftpUnavailability.get(sessionId) === 'timeout' ? 'files.sftpUnavailable.timeout' : 'files.sftpUnavailable') : 'Connecting SFTP...'}
     on:navigate={(e) => handlePathSubmit(e.detail)}
     on:dismissError={() => (error = '')}
   />

@@ -89,6 +89,18 @@ is running the button turns into the same spinner the rows use, and a click that
 cycle is already running is queued for that cycle's end instead of being dropped. Automatic
 ticker cycles leave the button alone: it reflects the user's own request, not background traffic.
 
+### Fixed
+
+**A server without SFTP no longer makes the terminal look dead.** Connecting to an SSH server that
+offers a shell but not the SFTP subsystem used to stall the whole session: the file browser's
+handshake ran inline, and some servers accept the subsystem request and then neither start it nor
+refuse it, leaving the client waiting forever for an init packet that never arrives. The terminal
+then streamed nothing, keepalive called the connection lost, and auto-reconnect fired over a
+problem that only concerns the file panel. The terminal now starts streaming the moment the shell
+is up; the subsystem handshake runs beside it, and its outcome — the server's refusal, or a
+10-second wait with no answer — reaches the file panel, which says why it is unavailable instead of
+spinning "Connecting SFTP…" forever.
+
 ## [1.5.0] — 2026-11-04
 
 ### Compatibility

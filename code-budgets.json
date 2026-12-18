@@ -120,9 +120,9 @@
         "nesting": 1
       },
       "frontend/src/events/subscribe.ts::subscribeToEvents": {
-        "codeLines": 140,
+        "codeLines": 129,
         "params": 0,
-        "nesting": 2
+        "nesting": 1
       },
       "frontend/src/lib/PermissionsDialog.svelte::handleApply": {
         "codeLines": 26,

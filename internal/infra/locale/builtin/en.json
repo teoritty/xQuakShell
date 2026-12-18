@@ -163,6 +163,8 @@
     "files.newFolder": "New Folder",
     "files.permissions": "Permissions…",
     "files.remote.title": "Remote Files",
+    "files.sftpUnavailable": "This server does not provide the SFTP subsystem, so the file browser is unavailable. The terminal works normally.",
+    "files.sftpUnavailable.timeout": "The server accepted the SFTP request but never started it, so the file browser is unavailable. The terminal works normally.",
     "files.sort.modTime": "Sort by date",
     "files.sort.modTime.letter": "D",
     "files.sort.name": "Sort by name",

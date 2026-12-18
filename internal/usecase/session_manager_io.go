@@ -43,8 +43,9 @@ func (m *SessionManager) ResizeTerminal(sessionID string, cols, rows uint32) err
 	return m.io.ResizeTerminal(sessionID, cols, rows)
 }
 
-// InitSessionIO waits until the SSH session is ready, then initialises PTY and SFTP.
-func (m *SessionManager) InitSessionIO(ctx context.Context, sessionID string) (<-chan []byte, string, error) {
+// InitSessionIO waits until the SSH session is ready, then starts the shell and
+// hands back its output plus a channel for the deferred sftp outcome.
+func (m *SessionManager) InitSessionIO(ctx context.Context, sessionID string) (<-chan []byte, <-chan SFTPOpenResult, error) {
 	return m.io.InitSessionIO(ctx, sessionID)
 }
 

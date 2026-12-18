@@ -50,6 +50,12 @@ const (
 	// timeout exists to prevent.
 	EventAIConfirmRequired = "AIConfirmRequired"
 	EventAIConfirmClosed   = "AIConfirmClosed"
+	// EventSFTPUnavailable tells the file panel why its browser never became ready: the
+	// server rejected the sftp subsystem outright, or accepted the request and never
+	// started it. Either way only the file panel is affected - the terminal streams
+	// regardless - so the panel says so instead of waiting for an SFTPReady that will
+	// never arrive.
+	EventSFTPUnavailable = "SFTPUnavailable"
 )
 
 // DiscoveryTreeChangedPayload names the connection and the node whose branch changed (ADR-014).

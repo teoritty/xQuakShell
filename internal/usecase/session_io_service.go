@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"xquakshell/internal/domain"
+	"xquakshell/internal/pkg/safego"
 )
 
 const serverAliveInterval = 30 * time.Second
@@ -133,7 +134,17 @@ func (s *SessionIOService) ResizeTerminal(sessionID string, cols, rows uint32) e
 	return bridge.Resize(cols, rows)
 }
 
-// InitSessionIO waits for the session to become ready.
+// SFTPOpenResult is the outcome of the file-browser handshake, answered after
+// InitSessionIO has already handed the terminal over.
+type SFTPOpenResult struct {
+	Path string
+	Err  error
+}
+
+// InitSessionIO waits for the session to become ready, starts the shell, and
+// kicks off the sftp subsystem handshake; the file-browser outcome arrives on
+// the second channel. A nil channel pair means the session is not an SSH one
+// (or vanished before it got there).
 //
 // WHY THIS USES A CHANNEL, NOT A TICKER:
 // This used to poll GetState() every 100ms for up to 30s. That adds up to
@@ -141,32 +152,42 @@ func (s *SessionIOService) ResizeTerminal(sessionID string, cols, rows uint32) e
 // times in the worst case for no reason. SessionRegistry now exposes a
 // per-session "ready" broadcast; block on that instead of sleeping and
 // re-checking.
-func (s *SessionIOService) InitSessionIO(ctx context.Context, sessionID string) (<-chan []byte, string, error) {
+//
+// WHY THE FILE BROWSER IS NOT PART OF THE RETURN:
+// The caller wires the terminal output pump from the returned channel, so
+// anything still blocked here silences a working shell. A server without
+// sftp usually refuses the subsystem request outright, but an SSH-only
+// server can also accept the channel and the subsystem request without ever
+// starting sftp-server, and then the client's handshake waits forever for
+// the init packet. Performing that open inline held the terminal hostage to
+// the file browser: the connection looked hung, keepalive marked it lost,
+// and auto-reconnect fired for a problem that only concerns the file panel.
+func (s *SessionIOService) InitSessionIO(ctx context.Context, sessionID string) (<-chan []byte, <-chan SFTPOpenResult, error) {
 	if s.ptyBridgeFactory == nil || s.sftpClientFactory == nil {
-		return nil, "", nil
+		return nil, nil, nil
 	}
 
 	readyCh, err := s.registry.WaitReady(sessionID)
 	if err != nil {
-		return nil, "", nil
+		return nil, nil, nil
 	}
 
 	select {
 	case <-readyCh:
 	case <-ctx.Done():
-		return nil, "", ctx.Err()
+		return nil, nil, ctx.Err()
 	}
 
 	entry, ok := s.registry.Get(sessionID)
 	if !ok {
-		return nil, "", nil
+		return nil, nil, nil
 	}
 	info := entry.info
 	if info.State == domain.SessionError || info.State == domain.SessionClosed {
-		return nil, "", nil
+		return nil, nil, nil
 	}
 	if info.State != domain.SessionReady {
-		return nil, "", nil
+		return nil, nil, nil
 	}
 
 	proto := info.Protocol
@@ -174,30 +195,46 @@ func (s *SessionIOService) InitSessionIO(ctx context.Context, sessionID string) 
 		proto = domain.ProtocolSSH
 	}
 	if proto != domain.ProtocolSSH {
-		return nil, "", nil
+		return nil, nil, nil
 	}
 
 	sshClient, err := s.GetSSHClient(sessionID)
 	if err != nil {
-		return nil, "", nil
+		return nil, nil, nil
 	}
 
 	sessionCtx, err := s.GetSessionContext(sessionID)
 	if err != nil {
-		return nil, "", nil
+		return nil, nil, nil
 	}
 
 	opts, err := s.ptyOptions(sessionCtx, sessionID, entry.connectionID)
 	if err != nil {
-		return nil, "", err
+		return nil, nil, err
 	}
 	bridge := s.ptyBridgeFactory.NewBridge()
 	outputCh, err := bridge.Start(sessionCtx, sshClient, opts)
 	if err != nil {
-		return nil, "", fmt.Errorf("pty start: %w", err)
+		return nil, nil, fmt.Errorf("pty start: %w", err)
 	}
 	s.SetPTYBridge(sessionID, bridge)
 
+	sftpOpen := make(chan SFTPOpenResult, 1)
+	safego.GoNamed("session.openFileBrowser", func() {
+		s.openFileBrowser(sessionID, sessionCtx, sshClient, sftpOpen)
+	})
+	return outputCh, sftpOpen, nil
+}
+
+// openFileBrowser performs the sftp subsystem handshake off the terminal's path.
+//
+// WHY NO TIMEOUT HERE: the handshake takes no context - x/crypto blocks inside
+// OpenChannel - so the only thing that can honestly bound it is the connection
+// itself: session teardown closes the transport and the pending request fails
+// with it. Whoever waits for the answer decides how long to wait without
+// stopping the handshake, and a stopped wait leaks nothing more than that
+// goroutine until the transport goes away.
+func (s *SessionIOService) openFileBrowser(sessionID string, sessionCtx context.Context, sshClient domain.SSHClient, reply chan<- SFTPOpenResult) {
 	rateLimitKbps := 0
 	if data, err := s.vaultRepo.GetData(); err == nil && data.Settings != nil {
 		rateLimitKbps = data.Settings.Transfer.SpeedLimitKbps
@@ -205,7 +242,8 @@ func (s *SessionIOService) InitSessionIO(ctx context.Context, sessionID string) 
 
 	remoteFS, err := s.sftpClientFactory.New(sshClient, rateLimitKbps)
 	if err != nil {
-		return outputCh, "", nil
+		reply <- SFTPOpenResult{Err: fmt.Errorf("sftp open: %w", err)}
+		return
 	}
 	s.SetRemoteFS(sessionID, remoteFS)
 
@@ -213,8 +251,7 @@ func (s *SessionIOService) InitSessionIO(ctx context.Context, sessionID string) 
 	if wd, err := remoteFS.GetWorkingDirectory(sessionCtx); err == nil && wd != "" {
 		initialPath = wd
 	}
-
-	return outputCh, initialPath, nil
+	reply <- SFTPOpenResult{Path: initialPath}
 }
 
 // ptyOptions builds the shell's PTY request. A failure to decide about agent forwarding fails the
