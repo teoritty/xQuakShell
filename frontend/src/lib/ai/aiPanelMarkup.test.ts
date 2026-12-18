@@ -170,4 +170,16 @@ assert(
   'the user\'s own newest message re-pins the transcript to the bottom'
 );
 
+// The empty panel. One long paragraph pinned to the top made a tall, empty chat look
+// broken: text at the ceiling, blank below. The greeting lives in the middle of the
+// space it will grow into, as a short title over one short line - and it is gone the
+// moment the conversation starts.
+assert(
+  /\{#if rows\.length === 0\}\s*<div class="empty-state"/.test(transcript) &&
+    /ai\.panel\.empty\.title/.test(transcript) &&
+    /ai\.panel\.empty\.hint/.test(transcript),
+  'ChatTranscript centers a two-line empty state (title + hint), not a top-pinned paragraph'
+);
+assert(!/class="empty"/.test(transcript), 'the old top-pinned .empty paragraph is gone');
+
 console.log('aiPanelMarkup.test.ts passed');

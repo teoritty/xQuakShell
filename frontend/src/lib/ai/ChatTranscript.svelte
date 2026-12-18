@@ -2,6 +2,7 @@
      ordered and labelled by chatState.ts, and this component only decides how each one looks. -->
 <script lang="ts">
   import { afterUpdate, createEventDispatcher } from 'svelte';
+  import { Sparkles } from 'lucide-svelte';
   import { t } from '../../i18n/messages';
   import { fullToolOutput, hasFullToolOutput, type AIRow, type AIHistoryMessage } from './chatState';
   import Markdown from './Markdown.svelte';
@@ -73,7 +74,11 @@
 
 <div class="transcript" bind:this={scroller} on:scroll={onScroll} role="log" aria-live="polite">
   {#if rows.length === 0}
-    <p class="empty">{$t('ai.panel.empty')}</p>
+    <div class="empty-state">
+      <span class="empty-mark" aria-hidden="true"><Sparkles size={18} /></span>
+      <span class="empty-title">{$t('ai.panel.empty.title')}</span>
+      <span class="empty-hint">{$t('ai.panel.empty.hint')}</span>
+    </div>
   {/if}
   {#each rows as row (row.seq)}
     <div class="row {row.kind}" class:declined={row.status === 'declined'} class:failed={row.status === 'failed'}>
@@ -117,9 +122,33 @@
     overflow-y: auto;
     padding: 8px 10px;
   }
-  .empty {
-    margin: 0;
+  /* An empty panel is a room, not a form: the greeting floats in the middle of the
+     space the conversation will grow into. A paragraph pinned to the top left a tall
+     empty chat looking broken - text at the ceiling, blank below it. The mark stays
+     quiet on purpose; this is a welcome, not an advertisement. */
+  .empty-state {
+    flex: 1;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 6px;
+    padding: 16px;
+    text-align: center;
+  }
+  .empty-mark {
+    display: inline-flex;
+    color: var(--accent);
+    opacity: 0.45;
+  }
+  .empty-title {
+    font-size: 14px;
+    color: var(--text-bright);
+  }
+  .empty-hint {
     font-size: 12px;
+    line-height: 1.5;
+    max-width: 30ch;
     color: var(--text-secondary);
   }
   .row {
