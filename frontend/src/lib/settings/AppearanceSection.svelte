@@ -3,6 +3,7 @@
   import SettingsSection from './SettingsSection.svelte';
   import { TERMINAL_FONT_STACKS } from './terminalFonts';
   import { applyUiScalePercent, normalizeUiScalePercent, UI_SCALE_PRESETS } from '../uiScale';
+  import { TAB_CLOSE_BUTTON_MODES } from '../../stores/tabCloseButton';
   import { listLocales, type LocaleInfo } from '../../api/locale';
   import { listLocalShells, type ShellOption } from '../../api/localTerminal';
   import { applyLocale } from '../../i18n/apply';
@@ -11,7 +12,8 @@
   import type { SettingsDraft } from './settingsDraft';
 
   export let view: SettingsSearchViewState;
-  // Owns theme, language, uiScalePercent, the three terminal font fields and the local shell.
+  // Owns theme, language, uiScalePercent, tabCloseButton, the three terminal font fields and the
+  // local shell.
   export let draft: SettingsDraft;
 
   let locales: LocaleInfo[] = [];
@@ -76,6 +78,21 @@
       <select bind:value={draft.uiScalePercent} on:change={handleUiScaleChange}>
         {#each UI_SCALE_PRESETS as preset}
           <option value={preset}>{preset}%</option>
+        {/each}
+      </select>
+    </label>
+  </div>
+</SettingsSection>
+
+<SettingsSection tab="appearance" section="tabs" {view}>
+  <div class="section">
+    <h4>{$t('settings.appearance.tabs.title')}</h4>
+    <p class="section-desc">{$t('settings.appearance.tabs.desc')}</p>
+    <label class="setting-row">
+      <span>{$t('settings.appearance.tabs.closeButton')}</span>
+      <select bind:value={draft.tabCloseButton}>
+        {#each TAB_CLOSE_BUTTON_MODES as mode}
+          <option value={mode}>{$t(`settings.appearance.tabs.closeButton.${mode}`)}</option>
         {/each}
       </select>
     </label>

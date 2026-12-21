@@ -43,14 +43,22 @@ func (m *SessionManager) ResizeTerminal(sessionID string, cols, rows uint32) err
 	return m.io.ResizeTerminal(sessionID, cols, rows)
 }
 
-// InitSessionIO waits until the SSH session is ready, then initialises PTY and SFTP.
-func (m *SessionManager) InitSessionIO(ctx context.Context, sessionID string) (<-chan []byte, string, error) {
+// InitSessionIO waits until the SSH session is ready, then starts the shell and
+// hands back its output plus a channel for the deferred sftp outcome.
+func (m *SessionManager) InitSessionIO(ctx context.Context, sessionID string) (<-chan []byte, <-chan SFTPOpenResult, error) {
 	return m.io.InitSessionIO(ctx, sessionID)
 }
 
 // Exec runs a command on the remote host via SSH.
 func (m *SessionManager) Exec(sessionID, cmd string) (string, error) {
 	return m.io.Exec(sessionID, cmd)
+}
+
+// ExecContext runs a bounded command on the caller's deadline and reports its exit status, for the
+// AI broker rather than for a terminal. The facade only delegates; per ADR-009 the exec state
+// lives in the io component.
+func (m *SessionManager) ExecContext(ctx context.Context, sessionID, cmd string, maxOutput int) (domain.AIExecResult, error) {
+	return m.io.ExecContext(ctx, sessionID, cmd, maxOutput)
 }
 
 // runServerAlive sends periodic keepalive requests to detect connection loss.

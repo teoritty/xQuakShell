@@ -107,6 +107,20 @@ assert(
   'searching in the interface language must reach the section',
 );
 
+// The AI tab has to answer to the word a user would actually type, in both shipped languages, or
+// the tab exists only for people who already know it is there.
+assert(
+  tabHasSearchMatches('ai', view({ isSearching: true, searchQuery: 'assistant' })),
+  'searching "assistant" must surface the AI tab',
+);
+assert(
+  shouldShowSettingsSection('ai', 'general', {
+    ...view({ isSearching: true, searchQuery: 'ассистент' }),
+    translate: (key: string) => russian.messages[key] ?? key,
+  }),
+  'searching "ассистент" must reach the AI section in the Russian pack',
+);
+
 // --- not searching: the section follows its new tab, not its old one ---
 
 assert(

@@ -2,10 +2,13 @@ import {
   DEFAULT_LOCAL_TERMINAL_HOTKEY,
   DEFAULT_SESSION_HOTKEYS,
   DEFAULT_TERMINAL_TOOL_HOTKEYS,
+  type AISettingsSection,
   type AppSettings,
 } from '../../api/settings';
 import { normalizeHotkey } from '../../hotkeys/hotkeys';
+import { DEFAULT_ALWAYS_CONFIRM_COMMANDS } from '../ai/stoplist';
 import { DEFAULT_UI_SCALE_PERCENT } from '../uiScale';
+import { normalizeTabCloseButtonMode, type TabCloseButtonMode } from '../../stores/tabCloseButton';
 
 /**
  * The settings the dialog edits, as one record.
@@ -30,6 +33,7 @@ export interface SettingsDraft {
   theme: string;
   language: string;
   uiScalePercent: number;
+  tabCloseButton: TabCloseButtonMode;
   pingEnabled: boolean;
   pingMode: string;
   pingIntervalSeconds: number;
@@ -59,6 +63,24 @@ export interface SettingsDraft {
   updateCheckOnStartup: boolean;
   autoReconnect: boolean;
   preserveTerminalContext: boolean;
+  // The AI fields ride along in the bulk save payload but change nothing: the backend's SaveSettings
+  // carries the stored AI section across rather than taking the dialog's, because that section is
+  // written only through a dedicated RPC that can check a master password. The endpoint key has no
+  // field here in either direction - only whether one is set, and a tail to tell two apart.
+  aiEnabled: boolean;
+  aiDialect: string;
+  aiConfirmationMode: string;
+  aiChatScope: string;
+  aiAllowNewConnections: boolean;
+  aiMcpRootEnabled: boolean;
+  aiBaseUrl: string;
+  aiModel: string;
+  aiGuardModel: string;
+  aiHistoryRetentionDays: number;
+  aiSystemPrompt: string;
+  aiAlwaysConfirmCommands: string[];
+  aiKeySet: boolean;
+  aiKeyHint: string;
 }
 
 export const DEFAULT_TERMINAL_FONT = 'Cascadia Code, Consolas, Courier New, monospace';
@@ -76,6 +98,7 @@ export function defaultSettingsDraft(): SettingsDraft {
     theme: 'dark',
     language: 'en',
     uiScalePercent: DEFAULT_UI_SCALE_PERCENT,
+    tabCloseButton: 'hover',
     pingEnabled: true,
     pingMode: 'interval',
     pingIntervalSeconds: 5,
@@ -108,6 +131,28 @@ export function defaultSettingsDraft(): SettingsDraft {
     updateCheckOnStartup: true,
     autoReconnect: true,
     preserveTerminalContext: true,
+    // Mirrors domain.DefaultAISettings: a vault that never mentioned AI is off, asks the most,
+    // reaches the least, and names no endpoint. Naming a gate here would send prompts somewhere the
+    // user never chose, which is what the domain comment on that function is guarding.
+    aiEnabled: false,
+    aiDialect: 'openai',
+    aiConfirmationMode: 'strict',
+    aiChatScope: 'currentSession',
+    aiAllowNewConnections: false,
+    aiMcpRootEnabled: false,
+    aiBaseUrl: '',
+    aiModel: '',
+    aiGuardModel: '',
+    // Mirrors domain.AIHistoryDefaultDays; a vault that predates the field reads back 0 and the
+    // backend normalizes that to the same month, so the dialog and the store agree either way.
+    aiHistoryRetentionDays: 30,
+    // An empty addition means "built-in prompt only"; the built-in never lives in the draft.
+    aiSystemPrompt: '',
+    // Mirrors domain.DefaultAlwaysConfirmCommands: the backend normalizes an absent list to the
+    // same starter set, so the dialog shows what the broker will actually enforce.
+    aiAlwaysConfirmCommands: [...DEFAULT_ALWAYS_CONFIRM_COMMANDS],
+    aiKeySet: false,
+    aiKeyHint: '',
   };
 }
 
@@ -135,6 +180,7 @@ export function draftFromSettings(s: AppSettings | null): SettingsDraft {
     theme: s.theme || d.theme,
     language: s.language || d.language,
     uiScalePercent: s.uiScalePercent ?? d.uiScalePercent,
+    tabCloseButton: normalizeTabCloseButtonMode(s.tabCloseButton),
     pingEnabled: s.pingEnabled ?? d.pingEnabled,
     pingMode: s.pingMode ?? d.pingMode,
     pingIntervalSeconds: s.pingIntervalSeconds ?? d.pingIntervalSeconds,
@@ -166,6 +212,26 @@ export function draftFromSettings(s: AppSettings | null): SettingsDraft {
     updateCheckOnStartup: s.updateCheckOnStartup ?? d.updateCheckOnStartup,
     autoReconnect: s.autoReconnect ?? d.autoReconnect,
     preserveTerminalContext: s.preserveTerminalContext ?? d.preserveTerminalContext,
+    // A vault written before the AI feature omits all of these (`omitempty` on the wire), so every
+    // one has to resolve to the domain default rather than to undefined. The enum-ish strings fall
+    // back on `||` the way theme and language do; the free-text endpoint fields fall back on `??`,
+    // because there an empty string is the value - "no endpoint named yet" - not a missing one.
+    aiEnabled: s.aiEnabled ?? d.aiEnabled,
+    aiDialect: s.aiDialect || d.aiDialect,
+    aiConfirmationMode: s.aiConfirmationMode || d.aiConfirmationMode,
+    aiChatScope: s.aiChatScope || d.aiChatScope,
+    aiAllowNewConnections: s.aiAllowNewConnections ?? d.aiAllowNewConnections,
+    aiMcpRootEnabled: s.aiMcpRootEnabled ?? d.aiMcpRootEnabled,
+    aiBaseUrl: s.aiBaseUrl ?? d.aiBaseUrl,
+    aiModel: s.aiModel ?? d.aiModel,
+    aiGuardModel: s.aiGuardModel ?? d.aiGuardModel,
+    aiHistoryRetentionDays: s.aiHistoryRetentionDays ?? d.aiHistoryRetentionDays,
+    aiSystemPrompt: s.aiSystemPrompt ?? d.aiSystemPrompt,
+    // ?? and not ||: the backend round-trips an explicitly empty stop-list ("pin nothing"), and
+    // falling back to the defaults there would repopulate entries the user deliberately deleted.
+    aiAlwaysConfirmCommands: s.aiAlwaysConfirmCommands ?? d.aiAlwaysConfirmCommands,
+    aiKeySet: s.aiKeySet ?? d.aiKeySet,
+    aiKeyHint: s.aiKeyHint ?? d.aiKeyHint,
   };
 }
 
@@ -188,4 +254,72 @@ export function draftToSettings(d: SettingsDraft): Partial<AppSettings> {
     multiInputHotkey: normalizeHotkey(d.multiInputHotkey),
     multiInputStopHotkey: normalizeHotkey(d.multiInputStopHotkey),
   };
+}
+
+/** The draft fields the dedicated AI save writes. The key fields are absent: they never ride the section. */
+export type AIDraftFields = Pick<
+  SettingsDraft,
+  | 'aiEnabled' | 'aiDialect' | 'aiConfirmationMode' | 'aiChatScope'
+  | 'aiAllowNewConnections' | 'aiMcpRootEnabled' | 'aiBaseUrl' | 'aiModel' | 'aiGuardModel'
+  | 'aiHistoryRetentionDays' | 'aiSystemPrompt' | 'aiAlwaysConfirmCommands'
+>;
+
+/** The AI slice of the draft, for remembering what was last saved and for putting a refused change back. */
+export function aiDraftFields(d: SettingsDraft): AIDraftFields {
+  return {
+    aiEnabled: d.aiEnabled,
+    aiDialect: d.aiDialect,
+    aiConfirmationMode: d.aiConfirmationMode,
+    aiChatScope: d.aiChatScope,
+    aiAllowNewConnections: d.aiAllowNewConnections,
+    aiMcpRootEnabled: d.aiMcpRootEnabled,
+    aiBaseUrl: d.aiBaseUrl,
+    aiModel: d.aiModel,
+    aiGuardModel: d.aiGuardModel,
+    aiHistoryRetentionDays: d.aiHistoryRetentionDays,
+    aiSystemPrompt: d.aiSystemPrompt,
+    // A copy, so a refused guardrail edit is put back to what is stored rather than sharing the
+    // live array the list editor is still mutating.
+    aiAlwaysConfirmCommands: [...d.aiAlwaysConfirmCommands],
+  };
+}
+
+/** The same slice in the shape the SaveAISettings RPC takes, keyed without the `ai` prefix. */
+export function aiSectionFromDraft(d: SettingsDraft): AISettingsSection {
+  return {
+    enabled: d.aiEnabled,
+    dialect: d.aiDialect,
+    confirmationMode: d.aiConfirmationMode,
+    chatScope: d.aiChatScope,
+    allowNewConnections: d.aiAllowNewConnections,
+    mcpRootEnabled: d.aiMcpRootEnabled,
+    baseUrl: d.aiBaseUrl,
+    model: d.aiModel,
+    guardModel: d.aiGuardModel,
+    historyRetentionDays: d.aiHistoryRetentionDays,
+    systemPrompt: d.aiSystemPrompt,
+    alwaysConfirmCommands: [...d.aiAlwaysConfirmCommands],
+  };
+}
+
+/**
+ * Whether moving from the mode the dialog opened with to `nextMode` asks the user to confirm less,
+ * which is the change the AI save will refuse without the master password.
+ *
+ * The service owns that gate - this copy exists only so the dialog can put the password field in
+ * front of the user before they press Apply instead of after a refusal. It mirrors
+ * domain.AISettings.WeakensConfirmation deliberately, unrecognised stored mode included, so the
+ * prompt and the gate agree; if this prediction is ever wrong, only the prompt is wrong, and the
+ * backend's refusal (which the component also handles) stays the authority.
+ */
+export function aiWeakensConfirmation(prevMode: string, nextMode: string): boolean {
+  if (nextMode === prevMode) return false;
+  if (!prevMode) return true;
+  return aiConfirmRank(nextMode) > aiConfirmRank(prevMode);
+}
+
+function aiConfirmRank(mode: string): number {
+  if (mode === 'bypass') return 2;
+  if (mode === 'guard') return 1;
+  return 0;
 }

@@ -23,7 +23,7 @@ fixes, including security fixes, ship in a new release rather than as patches to
 | Manifest schema | unchanged |
 | `bundleFormat` | 1.0.0 (unchanged) |
 | Vault schema | 5 (unchanged) |
-| Vault envelope | 1 (unchanged) |
+| Vault envelope | 2 (was 1; see BREAKING) |
 | Audit schema | 1 (unchanged) |
 | `syncProtocol` | 1.0.0 (unchanged) |
 | Sync crypto suite | 1 (unchanged) |
@@ -33,9 +33,35 @@ fixes, including security fixes, ship in a new release rather than as patches to
 
 ### BREAKING
 
-Nothing.
+**The vault envelope moved from 1 to 2: the vault key is now an age hybrid (post-quantum)
+identity.** A vault whose only credential is the master password is rewritten the first time this
+release unlocks it, after a byte copy of the previous file is saved as `vault.age.envelope-v1.bak`;
+an earlier release can no longer open the rewritten file, and rolling the application back means
+restoring that copy. Vaults that also hold a recovery key are deliberately left unrewritten until
+the master password and recovery key are rotated together (change master password, or a recovery
+reset) - no credential stops working that the user did not rotate. Old vault files stay readable
+by this release either way.
 
 ### Added
+
+**AI guardrails in settings.** The AI tab gained two controls. *Extra instructions for the
+assistant* adds your own text to the assistant's system prompt — it is appended to the built-in
+instructions and can never replace them, and it is capped so no prompt silently grows on every
+turn. *Always-confirm commands* pins the worst commands (`rm -rf`, `mkfs`, writing to a device,
+shutdown…) to the confirmation dialog even when the confirmation policy is Bypass: the list is
+editable, defaults are restorable, and a test box shows which pattern catches a typed command.
+Matching runs against the command as executed, never against what the assistant writes in chat,
+so explanations stay free and the act is gated. Editing this list asks for the master password,
+like loosening the confirmation policy itself.
+
+**AI chat visuals.** The send/stop control moved inside the input box as an icon button — the
+Enter glyph sends, a square stops a running turn — and the field's own padding keeps typed text
+clear of it. Tool calls now read as human sentences with a state icon — *Looking for saved
+connections…* with a spinner, then a check — and their arguments and full output expand behind a
+chevron. The view re-pins to the bottom the moment you send a message, and a pulsing thinking
+indicator marks the silent gaps of a running turn, so a slow answer never looks dropped. A fresh
+chat greets in the middle of the panel — a quiet sparkle over a short title and a friendly
+one-liner — instead of a long paragraph pinned to the top of an empty screen.
 
 **Detached windows.** Drag a tab — an SSH session with its file pane, a Telnet terminal, a VNC or
 RDP desktop, the local terminal, a plugin's log or console — out of the main window, and it opens
@@ -49,6 +75,33 @@ tab comes back to the grid as it last looked, and locking the vault pulls every 
 to the main window before it proceeds. The session itself always stays in the main process — a
 detached window is a second process of the same application that never reads the vault — so closing
 one ends only the view. Any number of tabs can be out at once.
+
+**Connection panel open at startup.** The sidebar's Connection panel now shows from the first
+moment, empty state included: the connection glyph and a hint to pick a connection in the tree —
+or to create one, when the vault holds none. Selecting a row replaces it with the editor exactly as
+before; a selected discovery node still takes the slot. Once a connection has been opened, the
+empty state is spent: closing the editor leaves the slot empty rather than bringing the hint back.
+The hint and the editor occupy the same height, so swapping them does not move the boundary.
+
+**Ping answers arrive one by one, and a re-ping button.** Latency dots no longer wait for the
+slowest host: each result is published the moment its dial answers, so at startup hosts light up
+as they reply. The connection toolbar gained a button that starts a fresh cycle immediately —
+rows return to their pending spinners and answers stream back per host. While the cycle it started
+is running the button turns into the same spinner the rows use, and a click that lands while a
+cycle is already running is queued for that cycle's end instead of being dropped. Automatic
+ticker cycles leave the button alone: it reflects the user's own request, not background traffic.
+
+### Fixed
+
+**A server without SFTP no longer makes the terminal look dead.** Connecting to an SSH server that
+offers a shell but not the SFTP subsystem used to stall the whole session: the file browser's
+handshake ran inline, and some servers accept the subsystem request and then neither start it nor
+refuse it, leaving the client waiting forever for an init packet that never arrives. The terminal
+then streamed nothing, keepalive called the connection lost, and auto-reconnect fired over a
+problem that only concerns the file panel. The terminal now starts streaming the moment the shell
+is up; the subsystem handshake runs beside it, and its outcome — the server's refusal, or a
+10-second wait with no answer — reaches the file panel, which says why it is unavailable instead of
+spinning "Connecting SFTP…" forever.
 
 ## [1.5.0] — 2026-11-04
 

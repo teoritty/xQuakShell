@@ -49,7 +49,13 @@ jobs:
 
       - name: Build
         shell: pwsh
-        run: wails build -platform windows/amd64 -clean -ldflags "-X xquakshell/internal/presentation/wails.AppVersion=$env:VERSION"
+        run: |
+          wails build -platform windows/amd64 -clean -ldflags "-X xquakshell/internal/presentation/wails.AppVersion=$env:VERSION"
+          # The MCP bridge is stamped from the same tag in the same run: the handshake between
+          # the two halves refuses any version that differs, so a build where they drifted apart
+          # would ship a pairing that fails with "bridge vX built for app vY" on every user's
+          # machine. The output path matches where the Settings pairing snippet points.
+          go build -ldflags "-X xquakshell/cmd/xqmcpbridge.AppVersion=$env:VERSION" -o build/bin/xqmcpbridge.exe ./cmd/xqmcpbridge
 
       # Both archives unpack into one folder named after themselves rather than scattering an exe
       # and a 250 MB runtime folder into whatever directory they were opened in. The app keeps its
@@ -61,6 +67,7 @@ jobs:
           $name = "xQuakShell-$env:TAG-windows-amd64-portable"
           New-Item -ItemType Directory -Path dist, "stage/$name" -Force | Out-Null
           Copy-Item "build/bin/xQuakShell.exe" "stage/$name/"
+          Copy-Item "build/bin/xqmcpbridge.exe" "stage/$name/"
           Copy-Item "packaging/windows/README.md" "stage/$name/README.md"
           Copy-Item "LICENSE" "stage/$name/"
           Compress-Archive -Path "stage/$name" -DestinationPath "dist/$name.zip"
@@ -77,6 +84,7 @@ jobs:
           $name = "xQuakShell-$env:TAG-windows-amd64-portable-webview2"
           New-Item -ItemType Directory -Path "stage/$name" -Force | Out-Null
           Copy-Item "build/bin/xQuakShell.exe" "stage/$name/"
+          Copy-Item "build/bin/xqmcpbridge.exe" "stage/$name/"
           Copy-Item "build/bin/WebView2" "stage/$name/WebView2" -Recurse
           Copy-Item "packaging/windows/README.md" "stage/$name/README.md"
           Copy-Item "LICENSE" "stage/$name/"
@@ -156,6 +164,9 @@ jobs:
         run: |
           wails build -platform linux/amd64 -clean ${{ matrix.build_tags }} \
             -ldflags "-X xquakshell/internal/presentation/wails.AppVersion=$VERSION"
+          # Same tag stamps both halves; the MCP handshake refuses any other pairing. Output
+          # path matches where the Settings pairing snippet points.
+          go build -ldflags "-X xquakshell/cmd/xqmcpbridge.AppVersion=$VERSION" -o build/bin/xqmcpbridge ./cmd/xqmcpbridge
 
       # An ELF on its own has no icon, no menu entry and no explanation of which WebKitGTK it needs.
       # The archive carries the launcher, the desktop entry and the instructions with it.
@@ -163,6 +174,7 @@ jobs:
         run: |
           mkdir -p dist "stage/$NAME"
           cp build/bin/xQuakShell "stage/$NAME/"
+          cp build/bin/xqmcpbridge "stage/$NAME/"
           cp packaging/linux/xquakshell.sh "stage/$NAME/"
           cp packaging/linux/install-desktop-entry.sh "stage/$NAME/"
           cp packaging/linux/xquakshell.desktop "stage/$NAME/"
@@ -171,7 +183,7 @@ jobs:
           cp LICENSE "stage/$NAME/"
           # core.filemode is false in this repository and the scripts are tracked 0644, so the
           # executable bit does not survive checkout; tar would record exactly that.
-          chmod +x "stage/$NAME/xQuakShell" "stage/$NAME/xquakshell.sh" "stage/$NAME/install-desktop-entry.sh"
+          chmod +x "stage/$NAME/xQuakShell" "stage/$NAME/xqmcpbridge" "stage/$NAME/xquakshell.sh" "stage/$NAME/install-desktop-entry.sh"
           # -C keeps the staging path out of the archive: it unpacks into one directory named
           # after itself, never into the current one.
           tar -czf "dist/$NAME.tar.gz" -C stage "$NAME"

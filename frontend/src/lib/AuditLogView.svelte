@@ -1,6 +1,6 @@
 <script lang="ts">
   import { t, currentLocale } from '../i18n/messages';
-  import { formatConnection, formatTimestamp, isDenied } from './auditEntryView';
+  import { auditTabLabelKey, auditTabsFor, formatConnection, formatTimestamp, isDenied, type AuditTab } from './auditEntryView';
   import ConfirmDialog from './ConfirmDialog.svelte';
   import Modal from './Modal.svelte';
   import { activeSession } from '../stores/appState';
@@ -15,8 +15,6 @@
 
   const dispatch = createEventDispatcher<{ openSettings: { tab: string } }>();
 
-  type AuditTab = 'command' | 'system';
-
   let activeTab: AuditTab = 'command';
   let query = '';
   let results: AuditEntry[] = [];
@@ -26,6 +24,7 @@
   let copiedId: number | null = null;
   let clearConfirmShow = false;
   let auditEnabled = false;
+  let aiEnabled = false;
   let auditShowUsername = false;
   let auditShowConnection = false;
 
@@ -34,6 +33,11 @@
   async function loadView() {
     const s = await getSettings();
     auditEnabled = s?.auditLogEnabled ?? false;
+    aiEnabled = s?.aiEnabled ?? false;
+    // AI was switched off in the dialog while this tab was open: its rows stay in the log, but the
+    // tab that showed them is gone, and a view sitting on a tab it cannot render searches for a
+    // category with no tab to return to.
+    if (!aiEnabled && activeTab === 'ai') activeTab = 'command';
     auditShowUsername = s?.auditShowUsername ?? false;
     auditShowConnection = s?.auditShowConnection ?? false;
     if (auditEnabled) {
@@ -62,10 +66,6 @@
       results = [];
     }
     loading = false;
-  }
-
-  function handleKeydown(e: KeyboardEvent) {
-    if (e.key === 'Enter') search();
   }
 
   async function rerunCommand(entry: AuditEntry) {
@@ -115,24 +115,17 @@
         </div>
       {:else}
         <div class="tabs" role="tablist">
-          <button
-            class="tab"
-            class:active={activeTab === 'command'}
-            role="tab"
-            aria-selected={activeTab === 'command'}
-            on:click={() => switchTab('command')}
-          >
-            {$t('audit.tab.commands')}
-          </button>
-          <button
-            class="tab"
-            class:active={activeTab === 'system'}
-            role="tab"
-            aria-selected={activeTab === 'system'}
-            on:click={() => switchTab('system')}
-          >
-            {$t('audit.tab.system')}
-          </button>
+          {#each auditTabsFor(aiEnabled) as tab (tab)}
+            <button
+              class="tab"
+              class:active={activeTab === tab}
+              role="tab"
+              aria-selected={activeTab === tab}
+              on:click={() => switchTab(tab)}
+            >
+              {$t(auditTabLabelKey(tab))}
+            </button>
+          {/each}
         </div>
 
         {#if activeTab === 'system'}
@@ -146,7 +139,7 @@
               type="text"
               bind:value={query}
               placeholder={activeTab === 'command' ? $t('audit.search.commands') : $t('audit.search.events')}
-              on:keydown={handleKeydown}
+              on:keydown={(e) => e.key === 'Enter' && search()}
               class="search-input"
             />
           </div>

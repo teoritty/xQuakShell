@@ -1,0 +1,296 @@
+package usecase
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"sync"
+	"time"
+
+	"xquakshell/internal/domain"
+)
+
+// aiMaxTurns bounds the model round-trips one user message may spend. A model stuck on a tool
+// that keeps failing loops forever, and every lap is a billed provider call and a growing
+// transcript, so the cap has to end the send rather than merely describe the loop.
+const aiMaxTurns = 16
+
+// aiTurnTimeout bounds one provider call. The HTTP transport deliberately times only connection
+// setup - a streamed answer must be allowed to run longer than a handshake - so without a deadline
+// here a stream that trickles bytes forever would keep a chat tab waiting forever.
+const aiTurnTimeout = 2 * time.Minute
+
+// errAITurnLimit ends a Send whose model never stopped asking for tools. The error event already
+// carries the words the user sees; the sentinel lets the caller log which send stopped and why.
+var errAITurnLimit = errors.New("AI chat reached its per-message turn limit")
+
+// ErrAIChatBusy refuses a second Send on a chat that already has one running. Two sends on one
+// chat would interleave appends to the same history and orphan the first send's cancel slot, so
+// the second caller is refused outright rather than quietly corrupting the first.
+//
+// It is exported because the chat door has to answer this case with its own sentence - "the
+// previous message is still running" - rather than the generic failure it would otherwise fall
+// through to, and matching on the error text is not a contract anything keeps.
+var ErrAIChatBusy = errors.New("another AI chat message is already in flight")
+
+// AIChatServiceConfig wires the agent loop to the one place AI operations are decided (the
+// broker), to the vault-backed credential assembly, to the provider factory, and to the sink the
+// chat door renders from.
+type AIChatServiceConfig struct {
+	Broker    *AIBroker
+	Settings  *SettingsService
+	NewClient func(dialect string) (domain.AIClient, error)
+	Emit      func(domain.AIEvent)
+	// History is optional: a chat without a store works fully, it just cannot be picked up
+	// after the panel closes. The composition root passes nil (with a logged reason) when the
+	// data directory itself could not be opened.
+	History domain.AIChatHistoryStore
+}
+
+// AIChatService runs the agent loop for the in-app chat door: user text in, broker-routed tool
+// calls out, domain.AIEvent steps streamed back as they happen. Transcripts live in memory per
+// chat id and are never written to the vault - a record of everything a model said is not
+// connection material. Finished conversations do go to a plain file in the data directory, which
+// is the product owner's stated compromise over the vault (see domain.AIChatRecord), and the durable
+// evidence of what actually happened stays the audit row behind each tool call either way.
+type AIChatService struct {
+	broker    *AIBroker
+	settings  *SettingsService
+	newClient func(dialect string) (domain.AIClient, error)
+	emit      func(domain.AIEvent)
+	history   domain.AIChatHistoryStore
+
+	mu        sync.Mutex
+	histories map[string][]domain.AIMessage
+	cancels   map[string]context.CancelFunc
+}
+
+func NewAIChatService(cfg AIChatServiceConfig) *AIChatService {
+	emit := cfg.Emit
+	if emit == nil {
+		emit = func(domain.AIEvent) {}
+	}
+	return &AIChatService{
+		broker:    cfg.Broker,
+		settings:  cfg.Settings,
+		newClient: cfg.NewClient,
+		emit:      emit,
+		histories: make(map[string][]domain.AIMessage),
+		cancels:   make(map[string]context.CancelFunc),
+		history:   cfg.History,
+	}
+}
+
+// Send runs one user message through the loop: the gate first, then a model call, then every tool
+// the model asked for through the broker, until the model answers in prose, the turn cap fires, or
+// the chat is cancelled. Events stream as each step happens; the returned error is the failure's
+// own sentinel, not a restatement of an event.
+func (s *AIChatService) Send(ctx context.Context, chatID string, o domain.AIOrigin, userText string) error {
+	if chatID == "" {
+		return errors.New("AI chat: a send needs a chat id")
+	}
+	// The master switch is asked of the broker before anything reaches the provider: a disabled
+	// AI must not spend an API call or put the user's text in front of an endpoint its owner
+	// turned off, and the answer must come from the same gate the tools use so no door gets to
+	// define "enabled" on its own.
+	if _, err := s.broker.enabledSettings(); err != nil {
+		s.emitEvent(chatID, domain.AIEventError, "", err.Error(), nil)
+		return err
+	}
+	creds, err := s.settings.AICreds()
+	if err != nil {
+		s.emitEvent(chatID, domain.AIEventError, "", err.Error(), nil)
+		return fmt.Errorf("read AI credentials: %w", err)
+	}
+	client, err := s.newClient(creds.Dialect)
+	if err != nil {
+		s.emitEvent(chatID, domain.AIEventError, "", err.Error(), nil)
+		return fmt.Errorf("build AI client: %w", err)
+	}
+
+	runCtx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	if !s.beginChat(chatID, cancel) {
+		s.emitEvent(chatID, domain.AIEventError, "", ErrAIChatBusy.Error(), nil)
+		return ErrAIChatBusy
+	}
+	defer s.endChat(chatID)
+
+	s.appendHistory(chatID, domain.AIMessage{Role: "user", Content: userText})
+	s.emitEvent(chatID, domain.AIEventStart, "", userText, nil)
+	err = s.runLoop(runCtx, chatID, o, creds, client)
+	if errors.Is(err, context.Canceled) {
+		// The panel clears its busy flag only on a done or error event, and the loop's cancelled
+		// paths deliberately emit neither - so without a terminal event here every window showing
+		// this chat stays shut to the next message after a Stop press until the app restarts.
+		// done adds nothing to the transcript and is a no-op for a panel that never saw the turn.
+		s.emitEvent(chatID, domain.AIEventDone, "", "", nil)
+	}
+	s.persistChat(chatID, o)
+	return err
+}
+
+// History returns the transcript of one chat. The copy is not hygiene for its own sake: whatever
+// renders a transcript will sort, trim or append to what it is given, and none of that may reach
+// back into the slice the loop is still appending turns to.
+func (s *AIChatService) History(chatID string) []domain.AIMessage {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return append([]domain.AIMessage(nil), s.histories[chatID]...)
+}
+
+// Cancel stops the Send running for one chat, reaching the in-flight provider call through its
+// context. Cancelling an idle chat says nothing and is not an error: the button wired to this
+// cannot know whether a turn is still in flight.
+func (s *AIChatService) Cancel(chatID string) {
+	s.mu.Lock()
+	cancel := s.cancels[chatID]
+	s.mu.Unlock()
+	if cancel != nil {
+		cancel()
+	}
+}
+
+func (s *AIChatService) runLoop(ctx context.Context, chatID string, o domain.AIOrigin, creds domain.AICreds, client domain.AIClient) error {
+	for turn := 0; turn < aiMaxTurns; turn++ {
+		res, err := s.askModel(ctx, creds, client, chatID)
+		if err != nil {
+			if ctx.Err() != nil {
+				// The user pressed stop: the door that called Cancel already knows, and an
+				// error event would only restate the button press as a failure.
+				return ctx.Err()
+			}
+			s.emitEvent(chatID, domain.AIEventError, "", err.Error(), nil)
+			return fmt.Errorf("AI turn: %w", err)
+		}
+		if len(res.Calls) == 0 {
+			return s.finishAnswer(chatID, res.Text)
+		}
+		// The asking turn is stored with its calls, not flattened to its prose: the next request
+		// replays this history, and a tool result whose asking turn is missing is an orphan the
+		// provider rejects - which would kill the chat on its second step.
+		s.appendHistory(chatID, domain.AIMessage{Role: "assistant", Content: res.Text, ToolCalls: res.Calls})
+		if err := s.runCalls(ctx, chatID, o, res.Calls); err != nil {
+			return err
+		}
+	}
+	s.emitEvent(chatID, domain.AIEventError, "", "turn limit reached", nil)
+	return fmt.Errorf("%w (%d turns): refusing to keep looping for one message", errAITurnLimit, aiMaxTurns)
+}
+
+func (s *AIChatService) askModel(ctx context.Context, creds domain.AICreds, client domain.AIClient, chatID string) (domain.AITurnResult, error) {
+	turnCtx, cancel := context.WithTimeout(ctx, aiTurnTimeout)
+	defer cancel()
+	return client.Turn(turnCtx, domain.AITurnRequest{
+		Creds:    creds,
+		Messages: s.promptFor(chatID),
+		Tools:    AIToolDefs(),
+	})
+}
+
+func (s *AIChatService) runCalls(ctx context.Context, chatID string, o domain.AIOrigin, calls []domain.AIToolCall) error {
+	for i, call := range calls {
+		// A cancel that lands while a previous tool is running must stop the rest of the batch:
+		// the user stopped the message, not just the model call. But the stopped batch still has
+		// to close its asking turn: providers reject a replayed assistant tool_calls turn whose
+		// later calls never got results, so abandoning the loop here without answering the
+		// skipped calls would break every later message of this chat with a provider 400.
+		if ctx.Err() != nil {
+			s.fillCancelledCalls(chatID, calls[i:])
+			return ctx.Err()
+		}
+		s.emitEvent(chatID, domain.AIEventToolStart, call.Name, call.ArgsJSON, nil)
+		result := s.runTool(ctx, o, call)
+		// ToolCallID is not decoration: replaying these results later without the id gets the
+		// whole conversation rejected, so the loop binds it now instead of letting a later
+		// caller reconstruct it from position - position is exactly what two-call turns break.
+		s.appendHistory(chatID, domain.AIMessage{Role: "tool", Content: result, ToolCallID: call.ID, ToolName: call.Name})
+		s.emitEvent(chatID, domain.AIEventToolDone, call.Name, aiEventDetail(result), nil)
+	}
+	return nil
+}
+
+// fillCancelledCalls answers the calls a cancelled batch will never run, one result per call id.
+// The wording is the one the model is allowed to relay: the user stopped the message, nothing
+// failed. Without these the asking turn is an orphan and the next Send is a provider rejection.
+func (s *AIChatService) fillCancelledCalls(chatID string, skipped []domain.AIToolCall) {
+	const cancelled = `{"error":"cancelled before the tool ran"}`
+	for _, call := range skipped {
+		s.appendHistory(chatID, domain.AIMessage{Role: "tool", Content: cancelled, ToolCallID: call.ID, ToolName: call.Name})
+		s.emitEvent(chatID, domain.AIEventToolDone, call.Name, "cancelled before the tool ran", nil)
+	}
+}
+
+func (s *AIChatService) finishAnswer(chatID, text string) error {
+	answer := domain.AIMessage{Role: "assistant", Content: text}
+	s.appendHistory(chatID, answer)
+	s.emitEvent(chatID, domain.AIEventAnswer, "", text, &answer)
+	s.emitEvent(chatID, domain.AIEventDone, "", "", nil)
+	return nil
+}
+
+// promptFor builds one request's conversation: the system prompt plus this chat's transcript. The
+// copy under the lock is what lets a concurrent Send on a different chat append to its own
+// history while this request is in flight.
+func (s *AIChatService) promptFor(chatID string) []domain.AIMessage {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	history := s.histories[chatID]
+	messages := make([]domain.AIMessage, 0, len(history)+1)
+	messages = append(messages, domain.AIMessage{Role: "system", Content: systemPromptWith(s.extraSystemPrompt())})
+	return append(messages, history...)
+}
+
+// extraSystemPrompt reads the user's addition to the system prompt fresh on every turn, so an
+// edit in the settings dialog takes effect on the next model call without restarting anything.
+// A read failure degrades to the built-in prompt: the addition is a nicety, and failing the send
+// because one text field could not be fetched would punish a working chat for a settings glitch.
+// The per-turn read costs one in-memory settings fetch next to a billed provider call.
+func (s *AIChatService) extraSystemPrompt() string {
+	ai, err := s.broker.enabledSettings()
+	if err != nil {
+		return ""
+	}
+	return ai.SystemPrompt
+}
+
+func (s *AIChatService) appendHistory(chatID string, msg domain.AIMessage) {
+	s.mu.Lock()
+	s.histories[chatID] = append(s.histories[chatID], msg)
+	s.mu.Unlock()
+}
+
+func (s *AIChatService) beginChat(chatID string, cancel context.CancelFunc) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if _, busy := s.cancels[chatID]; busy {
+		return false
+	}
+	s.cancels[chatID] = cancel
+	return true
+}
+
+func (s *AIChatService) endChat(chatID string) {
+	s.mu.Lock()
+	delete(s.cancels, chatID)
+	s.mu.Unlock()
+}
+
+func (s *AIChatService) emitEvent(chatID, kind, tool, detail string, msg *domain.AIMessage) {
+	s.emit(domain.AIEvent{ChatID: chatID, Kind: kind, Tool: tool, Detail: detail, Message: msg})
+}
+
+// aiEventDetailLimit bounds what an event carries as a trace. The full result is in the history
+// and in the audit row; an event is rendered in a chat line, and a 256 KiB command output has no
+// rendered form worth sending.
+const aiEventDetailLimit = 240
+
+// aiEventDetail cuts on runes so a truncation cannot split a UTF-8 sequence and hand the renderer
+// a replacement character where a multibyte character was.
+func aiEventDetail(text string) string {
+	runes := []rune(text)
+	if len(runes) <= aiEventDetailLimit {
+		return text
+	}
+	return string(runes[:aiEventDetailLimit]) + "…"
+}

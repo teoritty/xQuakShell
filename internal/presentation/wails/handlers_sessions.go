@@ -1,6 +1,7 @@
 package wails
 
 import (
+	"context"
 	"encoding/base64"
 	"fmt"
 	"log/slog"
@@ -9,6 +10,7 @@ import (
 
 	"xquakshell/internal/domain"
 	"xquakshell/internal/pkg/safego"
+	"xquakshell/internal/usecase"
 )
 
 // --- Sessions ---
@@ -215,19 +217,48 @@ func (a *AppAPI) onStreamReady(sessionID string, outputCh <-chan []byte) {
 
 // initSessionPTYAndSFTP delegates PTY and SFTP setup to the SessionManager,
 // then emits Wails events when the subsystems are ready.
+// sftpOpenTimeout bounds how long the file panel waits for the sftp handshake to
+// answer. A server that has no sftp subsystem and refuses the request answers in
+// milliseconds; a server that accepts the request without starting sftp-server
+// never answers at all, and only the file panel pays for the difference.
+const sftpOpenTimeout = 10 * time.Second
+
 func (a *AppAPI) initSessionPTYAndSFTP(sessionID string) {
-	outputCh, initialPath, err := a.sessions.InitSessionIO(a.reqCtx(), sessionID)
+	outputCh, sftpOpen, err := a.sessions.InitSessionIO(a.reqCtx(), sessionID)
 	if err != nil || outputCh == nil {
 		return
 	}
 
+	// The terminal starts streaming without waiting for the file browser: on a
+	// server that stalls the sftp subsystem this pump is the only thing that
+	// keeps a working connection from looking hung.
 	safego.GoNamed("session.streamOutput", func() { a.streamTerminalOutput(sessionID, outputCh) })
 
-	if a.ctx != nil {
+	if a.ctx != nil && sftpOpen != nil {
+		safego.GoNamed("session.reportFileBrowser", func() { a.reportFileBrowser(sessionID, sftpOpen) })
+	}
+}
+
+// reportFileBrowser waits - bounded - for the deferred sftp outcome and tells the
+// frontend which way it ended, so a server without the subsystem shows a file
+// panel that says so rather than one that waits for an SFTPReady that never comes.
+func (a *AppAPI) reportFileBrowser(sessionID string, sftpOpen <-chan usecase.SFTPOpenResult) {
+	ctx, cancel := context.WithTimeout(a.reqCtx(), sftpOpenTimeout)
+	defer cancel()
+	select {
+	case res := <-sftpOpen:
+		if res.Err != nil {
+			slog.Info("sftp subsystem unavailable for session", "sessionId", sessionID, "err", res.Err)
+			a.emit(EventSFTPUnavailable, map[string]string{"sessionId": sessionID, "reason": "unavailable"})
+			return
+		}
 		a.emit(EventSFTPReady, map[string]interface{}{
 			"sessionId":   sessionID,
-			"initialPath": initialPath,
+			"initialPath": res.Path,
 		})
+	case <-ctx.Done():
+		slog.Info("sftp subsystem handshake never answered for session", "sessionId", sessionID)
+		a.emit(EventSFTPUnavailable, map[string]string{"sessionId": sessionID, "reason": "timeout"})
 	}
 }
 

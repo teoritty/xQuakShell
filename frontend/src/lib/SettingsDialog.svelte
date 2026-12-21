@@ -7,6 +7,7 @@
   import Modal from './Modal.svelte';
   import { getSettings, saveSettings } from '../actions/settingsActions';
   import AboutSection from './settings/AboutSection.svelte';
+  import AISection from './settings/AISection.svelte';
   import AppearanceSection from './settings/AppearanceSection.svelte';
   import AuditSection from './settings/AuditSection.svelte';
   import DeveloperSection from './settings/DeveloperSection.svelte';
@@ -39,6 +40,7 @@
     FileText,
     Search,
     RefreshCw,
+    Sparkles,
   } from 'lucide-svelte';
 
   export let show = false;
@@ -77,6 +79,7 @@
   const tabs: { id: SettingsTabId; icon: typeof Shield }[] = [
     { id: 'about', icon: Info },
     { id: 'appearance', icon: Palette },
+    { id: 'ai', icon: Sparkles },
     { id: 'audit', icon: FileText },
     { id: 'files', icon: FileEdit },
     { id: 'hotkeys', icon: Keyboard },
@@ -196,6 +199,7 @@
           </SettingsSection>
           <DeveloperSection {view} bind:draft />
           <AppearanceSection {view} bind:draft />
+          <AISection {view} bind:draft />
           <AuditSection {view} bind:draft bind:auditLogSecrets />
           <FilesSection {view} bind:draft />
           <HotkeysSection {view} bind:draft bind:conflict={hotkeyConflict} />

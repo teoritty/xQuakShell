@@ -2,6 +2,7 @@ package usecase
 
 import (
 	"context"
+	"fmt"
 	"strings"
 	"time"
 
@@ -46,6 +47,12 @@ func (s *SettingsService) SaveSettings(ctx context.Context, settings domain.AppS
 		// capability, and the disabled-plugin list. Embed is here for the same reason.
 		normalized.Plugins = data.Settings.Plugins
 		normalized.Embed = data.Settings.Embed
+		// AI is carried across for a different reason than the two above. The dialog may show this
+		// section, but lowering the confirmation policy has to cost the master password, and
+		// SaveSettings has no password parameter to check — so if this save wrote AI, weakening the
+		// policy would be one DTO field away with no re-auth anywhere in the call. The only writer
+		// of the section is SaveAISettings, which does check.
+		normalized.AI = data.Settings.AI
 		*data.Settings = normalized
 		return nil
 	}); err != nil {
@@ -99,6 +106,82 @@ func (s *SettingsService) SavePluginSettings(ctx context.Context, plugins domain
 	})
 }
 
+// SaveAISettings persists the AI section, and it is the only writer of it: SaveSettings carries the
+// stored copy across rather than taking the dialog's, because this section decides how much an agent
+// may do without anybody being asked, and the generic save has no way to check a password.
+//
+// masterPassword is required only when the incoming section asks the user to confirm less than the
+// stored one does (see domain.AISettings.WeakensConfirmation) and is ignored otherwise, so tightening
+// the policy stays a one-click change. The gate lives here rather than in a handler for the same
+// reason the plugin-trust gate does: it is the property of the write, not of one caller.
+func (s *SettingsService) SaveAISettings(ctx context.Context, ai domain.AISettings, masterPassword string) error {
+	current, err := s.GetSettings()
+	if err != nil {
+		return err
+	}
+	normalized := ai.Normalized()
+	if normalized.WeakensConfirmation(current.AI) {
+		// The underlying error is dropped on purpose, as in SavePluginSettings: a wrong password
+		// and a locked vault must look identical from the bridge, or this becomes a
+		// master-password oracle.
+		if err := s.vaultRepo.VerifyMasterPassword(ctx, masterPassword); err != nil {
+			return domain.ErrAIReauthRequired
+		}
+	}
+	return s.vaultRepo.UpdateData(ctx, func(data *domain.VaultData) error {
+		if data.Settings == nil {
+			defaults := defaultAppSettings()
+			data.Settings = &defaults
+		}
+		data.Settings.AI = normalized
+		return nil
+	})
+}
+
+// SetAIKey writes the key that authorizes the user-configured endpoint. An empty key clears it: a
+// save from a dialog with an empty key field means the user deleted the credential, and leaving the
+// old bytes behind would keep dialing with a key the user believes is gone.
+//
+// There is no getter to match, deliberately. The key is write-only across the bridge, exactly like a
+// connection secret, and AICreds is reachable only from inside the process.
+func (s *SettingsService) SetAIKey(ctx context.Context, key string) error {
+	return s.vaultRepo.UpdateData(ctx, func(data *domain.VaultData) error {
+		if key == "" {
+			data.AIKey = nil
+			return nil
+		}
+		data.AIKey = []byte(key)
+		return nil
+	})
+}
+
+// AICreds assembles the endpoint configuration and the key for one model turn, which is the only way
+// the key leaves the vault document. It composes settings and vault data rather than storing either,
+// so a settings save and a key rotation cannot leave the two halves out of step.
+//
+// A missing key is reported as ErrAINotEnabled with the reason spelled out: the chat panel relays
+// this text, and "AI operations are disabled" alone would send the user to the master switch rather
+// than to the key field.
+func (s *SettingsService) AICreds() (domain.AICreds, error) {
+	settings, err := s.GetSettings()
+	if err != nil {
+		return domain.AICreds{}, err
+	}
+	data, err := s.vaultRepo.GetData()
+	if err != nil {
+		return domain.AICreds{}, err
+	}
+	if len(data.AIKey) == 0 {
+		return domain.AICreds{}, fmt.Errorf("%w: no API key configured", domain.ErrAINotEnabled)
+	}
+	return domain.AICreds{
+		Dialect: settings.AI.Dialect,
+		BaseURL: settings.AI.BaseURL,
+		APIKey:  string(data.AIKey),
+		Model:   settings.AI.Model,
+	}, nil
+}
+
 // defaultAppSettings returns factory defaults for a fresh vault.
 func defaultAppSettings() domain.AppSettings {
 	lockout := domain.DefaultLockoutSettings()
@@ -121,7 +204,9 @@ func defaultAppSettings() domain.AppSettings {
 		LocalTerminal:  domain.DefaultLocalTerminalSettings(),
 		TerminalTools:  domain.DefaultTerminalToolsSettings(),
 		AuditLog:       domain.DefaultAuditLogSettings(),
+		AI:             domain.DefaultAISettings(),
 		UIScalePercent: 100,
+		TabCloseButton: domain.TabCloseOnHover,
 		Debug:          domain.DefaultDebugSettings(),
 		// GetSettings returns this whole struct for a vault with no stored settings, and the
 		// install path reads RequireSignedPlugins straight off it. Leaving the section zero here
@@ -227,6 +312,13 @@ func normalizeSettings(s domain.AppSettings) domain.AppSettings {
 	if s.UIScalePercent > 200 {
 		s.UIScalePercent = 200
 	}
+	s.TabCloseButton = domain.NormalizeTabCloseButton(s.TabCloseButton)
+
+	// The AI section may be absent altogether — every vault written before the feature exists has
+	// no such field — and a value that no arm of the broker's policy switch matches is worse than
+	// an absent one. Normalized is the single place that decides what such a value means, and it
+	// has to be decided before settings reach anything that acts on them.
+	s.AI = s.AI.Normalized()
 
 	return s
 }

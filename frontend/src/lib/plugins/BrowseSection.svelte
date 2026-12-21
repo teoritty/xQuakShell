@@ -2,6 +2,7 @@
   import { createEventDispatcher } from 'svelte';
   import { RefreshCw, Download, ArrowUpCircle } from 'lucide-svelte';
   import PluginCard from './PluginCard.svelte';
+  import BusySpinner from '../BusySpinner.svelte';
   import SectionHeading from './SectionHeading.svelte';
   import { buildBrowseGroups, forgeSources, hasUpdate, sourceStatus } from './pluginsView';
   import { defaultReleaseTagForPlugin, githubPluginStatusLabel } from '../pluginDisplay';
@@ -16,6 +17,12 @@
   export let selectedTags: Record<string, string> = {};
   export let query = '';
   export let busyPluginId = '';
+  /**
+   * The plugin whose install preview is being fetched. The preview reads the release and its
+   * manifest over the network before the consent screen can open, and that gap is long enough to
+   * look like a click that did nothing.
+   */
+  export let preparingPluginId = '';
 
   const dispatch = createEventDispatcher();
 
@@ -120,7 +127,7 @@
                 {/if}
                 <button
                   class="primary small"
-                  disabled={busyPluginId === plugin.id || !plugin.platformSupported}
+                  disabled={busyPluginId === plugin.id || preparingPluginId !== '' || !plugin.platformSupported}
                   title={plugin.platformSupported ? '' : $t('plugins.browse.noAssetHere')}
                   on:click={() =>
                     dispatch('install', {
@@ -129,7 +136,10 @@
                       releaseTag: tagFor(plugin),
                     })}
                 >
-                  {#if update}
+                  {#if preparingPluginId === plugin.id}
+                    <BusySpinner />
+                    {$t('plugins.install.preparing')}
+                  {:else if update}
                     <ArrowUpCircle size={12} />
                     {$t('plugins.action.update')}
                   {:else}

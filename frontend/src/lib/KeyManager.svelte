@@ -1,5 +1,6 @@
 <script lang="ts">
   import { t } from '../i18n/messages';
+  import ConfirmDialog from './ConfirmDialog.svelte';
   import Modal from './Modal.svelte';
   import KeyList from './keys/KeyList.svelte';
   import KeyDetails from './keys/KeyDetails.svelte';
@@ -38,6 +39,7 @@
   let showDeploy = false;
   let showPolicy = false;
   let showRename = false;
+  let showDelete = false;
   let policyDraft: KeyOptions = { ...defaultKeyOptions };
   let dialogError = '';
   let deployNotice = '';
@@ -90,16 +92,18 @@
     showPolicy = false;
   }
 
-  async function onDelete() {
+  function onDelete() {
     if (!selected) return;
-    const warning = usages.length > 0
-      ? `"${selected.comment}" is used by ${usages.length} connection(s) and cannot be deleted until they stop using it.`
-      : `Delete "${selected.comment}"? The private key is destroyed and cannot be recovered.`;
     if (usages.length > 0) {
-      showError(warning);
+      showError($t('keys.delete.inUse', { name: selected.comment, count: usages.length }));
       return;
     }
-    if (!confirm(warning)) return;
+    showDelete = true;
+  }
+
+  async function confirmDelete() {
+    if (!selected) return;
+    showDelete = false;
     try {
       await removeKey(selected.id);
     } catch (e) {
@@ -204,6 +208,16 @@
 <ExportKeyDialog bind:show={showExport} target={selected} error={dialogError} on:submit={onExport} on:close={() => (showExport = false)} />
 <KeyPassphraseDialog bind:show={showPassphrase} target={selected} error={dialogError} on:submit={onPassphrase} on:close={() => (showPassphrase = false)} />
 <DeployKeyDialog bind:show={showDeploy} target={selected} sessions={$sessions} error={dialogError} notice={deployNotice} {busy} on:submit={onDeploy} on:close={() => (showDeploy = false)} />
+
+<ConfirmDialog
+  show={showDelete}
+  critical={true}
+  title={$t('keys.delete.title')}
+  message={$t('keys.delete.confirm', { name: selected?.comment || $t('keys.fallbackName') })}
+  confirmLabel={$t('common.delete')}
+  on:confirm={confirmDelete}
+  on:cancel={() => (showDelete = false)}
+/>
 
 <Modal title={$t('keys.policy.title', { name: selected?.comment || $t('keys.fallbackName') })} show={showPolicy} on:close={() => (showPolicy = false)}>
   <KeyPolicyFields bind:options={policyDraft} showNonExportable={!selected?.nonExportable} hasPassphrase={selected?.policy === 'passphrase'} />

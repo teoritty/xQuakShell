@@ -146,6 +146,14 @@ var ErrAuditLogWrite = errors.New("failed to write audit log entry")
 // an oracle for the master password.
 var ErrPluginTrustReauthRequired = errors.New("changing plugin trust settings requires the master password")
 
+// ErrAIReauthRequired indicates a change to the AI confirmation policy would ask the user to
+// confirm less than before, and the master password supplied with that change did not verify.
+//
+// It answers a wrong password and a locked vault identically for the same reason
+// ErrPluginTrustReauthRequired does: the caller is the Wails bridge, and an answer that says which
+// of the two it hit turns this check into an oracle for the master password.
+var ErrAIReauthRequired = errors.New("changing the AI confirmation policy requires the master password")
+
 // ErrNoPendingHostKey indicates a host key decision was submitted for a session that is not
 // waiting on one.
 //

@@ -53,6 +53,13 @@ type VaultData struct {
 	Passwords     map[string]PasswordBlob `json:"passwords,omitempty"`
 	PluginSecrets map[string][]byte       `json:"pluginSecrets,omitempty"`
 
+	// AIKey authorizes the LLM endpoint the user configured. It lives here rather than in
+	// AppSettings because everything in AppSettings crosses the Wails bridge inside
+	// AppSettingsDTO and so round-trips to the frontend, which is the one place a credential may
+	// not be. Additive and omitempty, so the vault schema does not move: the precedent is
+	// Passwords, PluginSecrets and PeerTrust, all added without touching the version.
+	AIKey []byte `json:"aiKey,omitempty"`
+
 	// PeerTrust is what plugins trust about the identity of a remote peer.
 	//
 	// Deliberately apart from KnownHosts. That field holds OpenSSH-format lines and is read by
@@ -86,6 +93,7 @@ func NewVaultData() *VaultData {
 			Terminal:       DefaultTerminalSettings(),
 			Theme:          "dark",
 			UIScalePercent: 100,
+			TabCloseButton: TabCloseOnHover,
 			Ping:           DefaultPingSettings(),
 			Transfer:       DefaultTransferSettings(),
 			SessionHotkeys: DefaultSessionHotkeysSettings(),

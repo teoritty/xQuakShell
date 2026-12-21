@@ -114,6 +114,25 @@ func rdpConnection() domain.Connection {
 	return domain.Connection{ID: "c1", Name: "prod", Host: "10.0.0.5", Port: 3389, Protocol: "rdp"}
 }
 
+// The AI open gate asks the peer trust store through this same derivation. A private copy of the
+// rule there would drift, and trust recorded against one address while looked up under another
+// reads to the user as the application forgetting a peer they confirmed.
+func TestPeerTrustSubjectNamesTheAddressTheConnectorIsSentTo(t *testing.T) {
+	unset := domain.Connection{ID: "c1", Host: " 192.168.31.38 ", Protocol: "rdp"}
+	got, err := usecase.PeerTrustSubject(&unset, fakeProtocolLookup{"rdp": 3389})
+	if err != nil || got != "192.168.31.38:3389" {
+		t.Errorf("PeerTrustSubject(default port) = %q, %v; want 192.168.31.38:3389 from the registry", got, err)
+	}
+	explicit := domain.Connection{ID: "c2", Host: "10.0.0.5", Port: 3390, Protocol: "rdp"}
+	got, err = usecase.PeerTrustSubject(&explicit, fakeProtocolLookup{"rdp": 3389})
+	if err != nil || got != "10.0.0.5:3390" {
+		t.Errorf("PeerTrustSubject(saved port) = %q, %v; want the saved port over the registry default", got, err)
+	}
+	if _, err := usecase.PeerTrustSubject(&domain.Connection{Host: "h", Protocol: "vnc"}, fakeProtocolLookup{}); err == nil {
+		t.Error("a protocol with no registered default port and no saved port must refuse, not dial port 0")
+	}
+}
+
 // promptFingerprint answers the question the way the UI does: with the fingerprint it was shown.
 func promptFingerprint(t *testing.T, sessions *fakeTrustSessions) string {
 	t.Helper()

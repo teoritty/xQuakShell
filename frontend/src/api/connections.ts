@@ -47,3 +47,10 @@ export async function moveConnectionsTo(connectionIds: string[], targetFolderId:
 export async function reorderConnectionsIn(connectionIds: string[], folderId: string): Promise<void> {
   return callBackendVoid('Reorder connections', (app) => app.ReorderConnections(connectionIds, folderId), { rethrow: true });
 }
+
+// Kick off a full re-ping of every connection. Nothing comes back from this
+// call: the answers arrive as PingUpdated events and land in the pingResults
+// store through events/subscribe.ts, so the wrapper only starts the cycle.
+export async function refreshPings(): Promise<void> {
+  return callBackendVoid('Refresh pings', (app) => app.RefreshPings());
+}

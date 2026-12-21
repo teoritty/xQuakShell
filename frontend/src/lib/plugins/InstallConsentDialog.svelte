@@ -8,6 +8,7 @@
   import { createEventDispatcher } from 'svelte';
   import { AlertTriangle, ShieldAlert } from 'lucide-svelte';
   import Modal from '../Modal.svelte';
+  import BusySpinner from '../BusySpinner.svelte';
   import { t } from '../../i18n/messages';
   import {
     allConsentsGiven,
@@ -43,9 +44,16 @@
   function toggle(key: ConsentItem['key'], value: boolean) {
     answers = { ...answers, [key]: value };
   }
+
+  // Escape and the close button are ignored while the install runs. Cancelling here only resets
+  // the dialog - the backend install keeps going - so honouring it would hide a still-running
+  // install and then surprise the user with a plugin they believe they abandoned.
+  function requestClose() {
+    if (!busy) dispatch('cancel');
+  }
 </script>
 
-<Modal title={title || $t('plugins.install.title')} {show} on:close={() => dispatch('cancel')}>
+<Modal title={title || $t('plugins.install.title')} {show} on:close={requestClose}>
   <div class="consent-body">
     {#if originWarning}
       <div class="banner caution">
@@ -75,6 +83,7 @@
             <input
               type="checkbox"
               checked={answers[item.key]}
+              disabled={busy}
               on:change={(e) => toggle(item.key, e.currentTarget.checked)}
             />
             <span class="consent-text">
@@ -92,14 +101,26 @@
         <span>{blockedReason}</span>
       </div>
     {/if}
+
+    <!-- The download and signature check take seconds on a slow link. A relabelled button alone
+         read as a frozen dialog, so the work gets its own line and a moving bar. -->
+    {#if busy}
+      <div class="progress" role="status" aria-live="polite">
+        <div class="progress-line">
+          <BusySpinner size={13} />
+          <span>{$t('plugins.install.progress')}</span>
+        </div>
+        <div class="progress-track"><div class="progress-bar"></div></div>
+      </div>
+    {/if}
   </div>
 
   <div class="dialog-actions">
     <button class="secondary" disabled={busy} on:click={() => dispatch('cancel')}>
       {$t('common.cancel')}
     </button>
-    <button class="primary" disabled={!ready || busy} on:click={() => dispatch('confirm', { answers })}>
-      {busy ? $t('plugins.install.busy') : $t('plugins.install.confirm')}
+    <button class="primary with-icon" disabled={!ready || busy} on:click={() => dispatch('confirm', { answers })}>
+      {#if busy}<BusySpinner />{$t('plugins.install.busy')}{:else}{$t('plugins.install.confirm')}{/if}
     </button>
   </div>
 </Modal>
@@ -174,5 +195,66 @@
   .consent-detail {
     font-size: 11px;
     color: var(--text-secondary);
+  }
+
+  .progress {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    padding: 8px 10px;
+    border-radius: 5px;
+    background: var(--bg-input);
+    font-size: 11.5px;
+    color: var(--text-secondary);
+  }
+
+  .progress-line {
+    display: flex;
+    align-items: center;
+    gap: 7px;
+  }
+
+  /* Indeterminate: the backend reports no byte counts for an install, and a bar that pretends to
+     know a percentage is worse than one that only says the work is moving. */
+  .progress-track {
+    position: relative;
+    height: 3px;
+    overflow: hidden;
+    border-radius: 2px;
+    background: var(--border-color);
+  }
+
+  .progress-bar {
+    position: absolute;
+    top: 0;
+    bottom: 0;
+    width: 35%;
+    border-radius: 2px;
+    background: var(--accent);
+    animation: install-progress-slide 1.2s ease-in-out infinite;
+  }
+
+  @keyframes install-progress-slide {
+    from {
+      left: -35%;
+    }
+    to {
+      left: 100%;
+    }
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    .progress-bar {
+      animation: none;
+      left: 0;
+      width: 100%;
+      opacity: 0.5;
+    }
+  }
+
+  .with-icon {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
   }
 </style>

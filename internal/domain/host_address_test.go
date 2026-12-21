@@ -49,3 +49,34 @@ func TestHostPortLeavesNamesAndIPv4Alone(t *testing.T) {
 		}
 	}
 }
+
+// A known_hosts entry is not keyed by the dial address. Port 22 is the bare host and other ports
+// are bracketed - the spelling the SSH HostKeyCallback writes and reads. This is why asking an
+// already-verified host by HostPort reports it unknown: for port 22 the two differ, so a lookup for
+// "host:22" matches nothing stored as "host".
+func TestKnownHostFieldIsTheKnownHostsSpellingNotTheDialAddress(t *testing.T) {
+	cases := []struct {
+		host string
+		port int
+		want string
+	}{
+		{"192.168.31.28", 22, "192.168.31.28"},
+		{"db.example.com", 22, "db.example.com"},
+		{" bastion ", 22, "bastion"},
+		{"db.example.com", 2222, "[db.example.com]:2222"},
+		{"::1", 2222, "[::1]:2222"},
+	}
+	for _, c := range cases {
+		if got := KnownHostField(c.host, c.port); got != c.want {
+			t.Errorf("KnownHostField(%q, %d) = %q, want %q", c.host, c.port, got, c.want)
+		}
+	}
+	// The whole reason the two functions coexist: at the default port they disagree, and the
+	// entry is stored as the bare field.
+	if KnownHostField("192.168.31.28", 22) == HostPort("192.168.31.28", 22) {
+		t.Error("KnownHostField and HostPort must differ at port 22; otherwise a stored bare entry would not be found")
+	}
+	if !KnownHostMatches(KnownHostField("192.168.31.28", 22), "192.168.31.28") {
+		t.Error("the field an AI lookup asks with must match the bare entry a manual connect stored")
+	}
+}

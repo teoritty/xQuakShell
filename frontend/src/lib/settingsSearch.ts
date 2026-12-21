@@ -1,6 +1,7 @@
 export type SettingsTabId =
   | 'about'
   | 'appearance'
+  | 'ai'
   | 'audit'
   | 'files'
   | 'hotkeys'
@@ -33,10 +34,14 @@ export const SETTINGS_SECTION_INDEX: SettingsSectionIndex[] = [
   { tabId: 'appearance', sectionId: 'language' },
   { tabId: 'appearance', sectionId: 'theme' },
   { tabId: 'appearance', sectionId: 'scale' },
+  { tabId: 'appearance', sectionId: 'tabs' },
   // The terminal font lives under Appearance, not under a tab of its own: it was the only section
   // Terminal ever had, and a one-section tab reads as a missing feature rather than a category.
   // 'Terminal' stays in its terms so the old search still lands here.
   { tabId: 'appearance', sectionId: 'font' },
+  { tabId: 'ai', sectionId: 'general' },
+  { tabId: 'ai', sectionId: 'policy' },
+  { tabId: 'ai', sectionId: 'pairing' },
   { tabId: 'audit', sectionId: 'general' },
   { tabId: 'audit', sectionId: 'retention' },
   { tabId: 'audit', sectionId: 'privacy' },

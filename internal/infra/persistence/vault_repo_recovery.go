@@ -46,6 +46,16 @@ func (r *VaultRepo) openWith(credential string, allowRecovery bool) (domain.Unlo
 		}
 	}
 
+	// The envelope upgrade runs quietly, unlike the schema migration above, but only where nothing
+	// has to be asked of the user: it moves the key, and a recovery wrap cannot follow the key
+	// without the recovery key in hand. ConvertEnvelope upgrades envelopes that hold no recovery
+	// wrap, after backing the original up, and leaves the rest on version 1; those vaults come
+	// across at the next credential rotation, where setPasswordAndReissue moves both wraps. A
+	// legacy vault has just come out of ConvertLegacy already at the current envelope.
+	if err := session.ConvertEnvelope(credential, data); err != nil {
+		return domain.UnlockByPassword, err
+	}
+
 	// Unwrapping runs the same scrypt KDF as wrapping (see the scryptWorkFactor comment in
 	// internal/infra/vault/vault.go) and transiently allocates ~256 MiB while doing so. Force the
 	// Go runtime to release those pages back to the OS immediately. Without this, unlocking
@@ -118,6 +128,13 @@ func (r *VaultRepo) setPasswordAndReissue(next string) (string, error) {
 		return "", err
 	}
 	err = r.rewrap(func(s *vault.Session) error {
+		// A rotation is where a version 1 envelope with a recovery wrap can cross to the
+		// post-quantum key: both wraps are being replaced anyway, so no credential stops working
+		// that this flow already revokes. For an already-current vault this is a no-op, and the
+		// SetPasswordWrap below is what the flow always did.
+		if err := s.UpgradeEnvelope(next); err != nil {
+			return err
+		}
 		if err := s.SetPasswordWrap(next); err != nil {
 			return err
 		}

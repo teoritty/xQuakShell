@@ -18,6 +18,13 @@ type PingResult struct {
 
 type PingEventHandler func(results []PingResult)
 
+// PingCycleHandler brackets a user-requested cycle: start (true), end (false).
+// It announces manual cycles only. The ticker's automatic cycles run
+// back-to-back at the default interval, and gating the re-ping button on them
+// left it dark moments after the user's own cycle had finished - the button
+// then looked broken rather than busy.
+type PingCycleHandler func(running bool)
+
 type pingJob struct {
 	connID string
 	host   string
@@ -29,6 +36,7 @@ type PingManager struct {
 	settings       domain.PingSettings
 	results        map[string]PingResult
 	handler        PingEventHandler
+	cycleHandler   PingCycleHandler
 	cancel         context.CancelFunc
 	connRepo       domain.ConnectionRepository
 	protocolLookup domain.ConnectionProtocolLookup
@@ -36,6 +44,10 @@ type PingManager struct {
 	pinger         domain.Pinger
 	cycleMu        sync.Mutex
 	cycleRunning   bool
+	cycleManual    bool            // the running cycle answers a user request
+	manualPending  bool            // a user request awaiting a cycle boundary
+	cyclePromised  bool            // that request's start was announced already
+	pendingCtx     context.Context // context captured with the pending request
 }
 
 func NewPingManager(connRepo domain.ConnectionRepository, settings domain.PingSettings, limiter domain.ConcurrencyLimiter, pinger domain.Pinger) *PingManager {
@@ -54,9 +66,10 @@ func NewPingManager(connRepo domain.ConnectionRepository, settings domain.PingSe
 	}
 }
 
-func (pm *PingManager) Start(handler PingEventHandler) {
+func (pm *PingManager) Start(handler PingEventHandler, cycle PingCycleHandler) {
 	pm.mu.Lock()
 	pm.handler = handler
+	pm.cycleHandler = cycle
 	if pm.cancel != nil {
 		pm.cancel()
 	}
@@ -135,6 +148,19 @@ func (pm *PingManager) PingSingle(ctx context.Context, connID, host string, port
 	}
 }
 
+// RefreshAll answers an explicit user request for fresh results: it runs a
+// full cycle now, and if a cycle is already running the request is served at
+// that cycle's end instead of being dropped. The UI spins until the request
+// is answered, and skipping left it waiting on a cycle that was never going
+// to answer it.
+func (pm *PingManager) RefreshAll(ctx context.Context) {
+	pm.cycleMu.Lock()
+	pm.manualPending = true
+	pm.pendingCtx = ctx
+	pm.cycleMu.Unlock()
+	safego.GoNamed("ping.refresh", func() { pm.pingAll(ctx) })
+}
+
 // GetResults returns a snapshot of current ping results.
 func (pm *PingManager) GetResults() []PingResult {
 	pm.mu.RLock()
@@ -188,18 +214,65 @@ func (pm *PingManager) run(ctx context.Context) {
 
 func (pm *PingManager) tryBeginCycle() bool {
 	pm.cycleMu.Lock()
-	defer pm.cycleMu.Unlock()
 	if pm.cycleRunning {
+		pm.cycleMu.Unlock()
 		return false
 	}
 	pm.cycleRunning = true
+	// A cycle starting while a user request is outstanding answers that
+	// request - including a ticker cycle that wins the race to the lock - so
+	// it takes over the manual bracket. Emitting under cycleMu keeps every
+	// start ordered with its end; emitting outside it let one cycle's false
+	// land after the next cycle's true and strand the button on the wrong
+	// value.
+	pm.cycleManual = pm.manualPending
+	if pm.cycleManual {
+		pm.manualPending = false
+		if pm.cyclePromised {
+			pm.cyclePromised = false
+		} else {
+			pm.emitCycle(true)
+		}
+	}
+	pm.cycleMu.Unlock()
 	return true
+}
+
+func (pm *PingManager) emitCycle(running bool) {
+	pm.mu.RLock()
+	h := pm.cycleHandler
+	pm.mu.RUnlock()
+	if h != nil {
+		h(running)
+	}
 }
 
 func (pm *PingManager) endCycle() {
 	pm.cycleMu.Lock()
+	manual := pm.cycleManual
+	pm.cycleManual = false
 	pm.cycleRunning = false
+	ctx := pm.pendingCtx
+	queued := pm.manualPending && ctx != nil && ctx.Err() == nil
+	if !queued {
+		pm.manualPending = false
+	}
+	if manual {
+		pm.emitCycle(false)
+	}
+	if queued {
+		// The request outlives this cycle: promise its start before the
+		// handover so the UI never flashes idle between the two, and start a
+		// cycle straight away. Whichever goroutine reaches tryBeginCycle
+		// first - the one spawned here or a coincident ticker tick - adopts
+		// the promise.
+		pm.cyclePromised = true
+		pm.emitCycle(true)
+	}
 	pm.cycleMu.Unlock()
+	if queued {
+		safego.GoNamed("ping.cycleQueued", func() { pm.pingAll(ctx) })
+	}
 }
 
 func (pm *PingManager) pingAll(ctx context.Context) {
@@ -215,32 +288,29 @@ func (pm *PingManager) pingAll(ctx context.Context) {
 		return
 	}
 
-	jobs := make([]pingJob, 0, len(conns))
+	jobsCh := make(chan pingJob, len(conns))
+	nJobs := 0
 	for _, c := range conns {
 		host := c.EffectiveHost()
 		port := pm.effectivePort(c)
 		if host == "" || port <= 0 {
 			continue
 		}
-		jobs = append(jobs, pingJob{connID: c.ID, host: host, port: port})
+		nJobs++
+		jobsCh <- pingJob{connID: c.ID, host: host, port: port}
 	}
-	if len(jobs) == 0 {
+	close(jobsCh)
+	if nJobs == 0 {
 		return
 	}
 
 	settings := pm.currentSettings()
 	workers := settings.EffectiveMaxConcurrent()
-	if workers > len(jobs) {
-		workers = len(jobs)
+	if workers > nJobs {
+		workers = nJobs
 	}
 
-	jobsCh := make(chan pingJob, len(jobs))
-	for _, job := range jobs {
-		jobsCh <- job
-	}
-	close(jobsCh)
-
-	resultsCh := make(chan PingResult, len(jobs))
+	resultsCh := make(chan PingResult, len(conns))
 	var wg sync.WaitGroup
 	for i := 0; i < workers; i++ {
 		wg.Add(1)
@@ -259,18 +329,24 @@ func (pm *PingManager) pingAll(ctx context.Context) {
 			}
 		})
 	}
-	wg.Wait()
-	close(resultsCh)
-
-	pm.mu.Lock()
+	// Each result is published the moment it lands, not once the cycle ends: a
+	// batched cycle made every answered host wait for the slowest dial, so at
+	// startup one unreachable connection hid every latency dot for a full dial
+	// timeout. PingSingle already publishes this way; the cycle now matches it.
+	// One consumer, not the workers themselves, keeps the publishes ordered so
+	// an older snapshot can never overwrite a newer one in the UI.
+	safego.GoNamed("ping.closer", func() {
+		wg.Wait()
+		close(resultsCh)
+	})
 	for r := range resultsCh {
+		pm.mu.Lock()
 		pm.results[r.ConnectionID] = r
-	}
-	handler := pm.handler
-	pm.mu.Unlock()
-
-	if handler != nil {
-		handler(pm.GetResults())
+		handler := pm.handler
+		pm.mu.Unlock()
+		if handler != nil {
+			handler(pm.GetResults())
+		}
 	}
 }
 

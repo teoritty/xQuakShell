@@ -18,46 +18,65 @@ type LocalNodeDTO struct {
 }
 
 type AppSettingsDTO struct {
-	LockoutEnabled              bool   `json:"lockoutEnabled"`
-	LockoutIdleMinutes          int    `json:"lockoutIdleMinutes"`
-	LockOnMinimize              bool   `json:"lockOnMinimize"`
-	TerminalFontFamily          string `json:"terminalFontFamily"`
-	TerminalFontSize            int    `json:"terminalFontSize"`
-	TerminalFontColor           string `json:"terminalFontColor"`
-	Theme                       string `json:"theme"`
-	Language                    string `json:"language"`
-	UIScalePercent              int    `json:"uiScalePercent"`
-	PingEnabled                 bool   `json:"pingEnabled"`
-	PingMode                    string `json:"pingMode"`
-	PingIntervalSeconds         int    `json:"pingIntervalSeconds"`
-	PingIntervalMin             int    `json:"pingIntervalMin"`
-	MaxConcurrentPings          int    `json:"maxConcurrentPings"`
-	ExternalEditorPath          string `json:"externalEditorPath"`
-	TransferSpeedLimitKbps      int    `json:"transferSpeedLimitKbps"`
-	ConnectionTimeoutSeconds    int    `json:"connectionTimeoutSeconds"`
-	MaxConcurrentTransfers      int    `json:"maxConcurrentTransfers"`
-	DefaultUploadExistsAction   string `json:"defaultUploadExistsAction"`
-	DefaultDownloadExistsAction string `json:"defaultDownloadExistsAction"`
-	SessionHotkeyCreate         string `json:"sessionHotkeyCreate"`
-	SessionHotkeyNext           string `json:"sessionHotkeyNext"`
-	SessionHotkeyPrev           string `json:"sessionHotkeyPrev"`
-	SessionHotkeyClose          string `json:"sessionHotkeyClose"`
-	LocalTerminalShellID        string `json:"localTerminalShellId"`
-	LocalTerminalHotkey         string `json:"localTerminalHotkey"`
-	TerminalSearchHotkey        string `json:"terminalSearchHotkey"`
-	MultiInputHotkey            string `json:"multiInputHotkey"`
-	MultiInputStopHotkey        string `json:"multiInputStopHotkey"`
-	AuditLogEnabled             bool   `json:"auditLogEnabled"`
-	AuditRetentionMode          string `json:"auditRetentionMode"`
-	AuditRetentionDays          int    `json:"auditRetentionDays"`
-	AuditRetentionCount         int    `json:"auditRetentionCount"`
-	AuditShowUsername           bool   `json:"auditShowUsername"`
-	AuditShowConnection         bool   `json:"auditShowConnection"`
-	DebugLogWindowEnabled       bool   `json:"debugLogWindowEnabled"`
-	DebugLogLevel               string `json:"debugLogLevel"`
-	UpdateCheckOnStartup        bool   `json:"updateCheckOnStartup"`
-	AutoReconnect               bool   `json:"autoReconnect"`
-	PreserveTerminalContext     bool   `json:"preserveTerminalContext"`
+	LockoutEnabled              bool     `json:"lockoutEnabled"`
+	LockoutIdleMinutes          int      `json:"lockoutIdleMinutes"`
+	LockOnMinimize              bool     `json:"lockOnMinimize"`
+	TerminalFontFamily          string   `json:"terminalFontFamily"`
+	TerminalFontSize            int      `json:"terminalFontSize"`
+	TerminalFontColor           string   `json:"terminalFontColor"`
+	Theme                       string   `json:"theme"`
+	Language                    string   `json:"language"`
+	UIScalePercent              int      `json:"uiScalePercent"`
+	TabCloseButton              string   `json:"tabCloseButton"`
+	PingEnabled                 bool     `json:"pingEnabled"`
+	PingMode                    string   `json:"pingMode"`
+	PingIntervalSeconds         int      `json:"pingIntervalSeconds"`
+	PingIntervalMin             int      `json:"pingIntervalMin"`
+	MaxConcurrentPings          int      `json:"maxConcurrentPings"`
+	ExternalEditorPath          string   `json:"externalEditorPath"`
+	TransferSpeedLimitKbps      int      `json:"transferSpeedLimitKbps"`
+	ConnectionTimeoutSeconds    int      `json:"connectionTimeoutSeconds"`
+	MaxConcurrentTransfers      int      `json:"maxConcurrentTransfers"`
+	DefaultUploadExistsAction   string   `json:"defaultUploadExistsAction"`
+	DefaultDownloadExistsAction string   `json:"defaultDownloadExistsAction"`
+	SessionHotkeyCreate         string   `json:"sessionHotkeyCreate"`
+	SessionHotkeyNext           string   `json:"sessionHotkeyNext"`
+	SessionHotkeyPrev           string   `json:"sessionHotkeyPrev"`
+	SessionHotkeyClose          string   `json:"sessionHotkeyClose"`
+	LocalTerminalShellID        string   `json:"localTerminalShellId"`
+	LocalTerminalHotkey         string   `json:"localTerminalHotkey"`
+	TerminalSearchHotkey        string   `json:"terminalSearchHotkey"`
+	MultiInputHotkey            string   `json:"multiInputHotkey"`
+	MultiInputStopHotkey        string   `json:"multiInputStopHotkey"`
+	AuditLogEnabled             bool     `json:"auditLogEnabled"`
+	AuditRetentionMode          string   `json:"auditRetentionMode"`
+	AuditRetentionDays          int      `json:"auditRetentionDays"`
+	AuditRetentionCount         int      `json:"auditRetentionCount"`
+	AuditShowUsername           bool     `json:"auditShowUsername"`
+	AuditShowConnection         bool     `json:"auditShowConnection"`
+	DebugLogWindowEnabled       bool     `json:"debugLogWindowEnabled"`
+	DebugLogLevel               string   `json:"debugLogLevel"`
+	UpdateCheckOnStartup        bool     `json:"updateCheckOnStartup"`
+	AutoReconnect               bool     `json:"autoReconnect"`
+	PreserveTerminalContext     bool     `json:"preserveTerminalContext"`
+	AIEnabled                   bool     `json:"aiEnabled"`
+	AIDialect                   string   `json:"aiDialect"`
+	AIConfirmationMode          string   `json:"aiConfirmationMode"`
+	AIChatScope                 string   `json:"aiChatScope"`
+	AIAllowNewConnections       bool     `json:"aiAllowNewConnections"`
+	AIMCPRootEnabled            bool     `json:"aiMcpRootEnabled"`
+	AIBaseURL                   string   `json:"aiBaseUrl"`
+	AIModel                     string   `json:"aiModel"`
+	AIGuardModel                string   `json:"aiGuardModel"`
+	AIHistoryRetentionDays      int      `json:"aiHistoryRetentionDays"`
+	AISystemPrompt              string   `json:"aiSystemPrompt"`
+	AIAlwaysConfirmCommands     []string `json:"aiAlwaysConfirmCommands"`
+	// What the dialog may learn about the endpoint key: that one is set, and a tail short enough to
+	// tell two keys apart. These are computed from the vault by AIKeyHint, and the key itself has no
+	// field here at all — AppSettings round-trips through this struct, so a credential field in it
+	// would be a credential sent back to the frontend.
+	AIKeySet  bool   `json:"aiKeySet"`
+	AIKeyHint string `json:"aiKeyHint"`
 }
 
 type PuTTYSessionDTO struct {
@@ -91,6 +110,7 @@ func AppSettingsToDTO(s domain.AppSettings) AppSettingsDTO {
 		Theme:                       s.Theme,
 		Language:                    s.Language,
 		UIScalePercent:              s.UIScalePercent,
+		TabCloseButton:              domain.NormalizeTabCloseButton(s.TabCloseButton),
 		PingEnabled:                 s.Ping.Enabled,
 		PingMode:                    s.Ping.Mode,
 		PingIntervalSeconds:         s.Ping.EffectiveIntervalSeconds(),
@@ -123,6 +143,20 @@ func AppSettingsToDTO(s domain.AppSettings) AppSettingsDTO {
 		UpdateCheckOnStartup:    s.Updates.StartupCheckEnabled(),
 		AutoReconnect:           s.Reconnect.AutoReconnectEnabled(),
 		PreserveTerminalContext: s.Reconnect.PreserveContextEnabled(),
+		AIEnabled:               s.AI.Enabled,
+		AIDialect:               s.AI.Dialect,
+		AIConfirmationMode:      s.AI.ConfirmationMode,
+		AIChatScope:             s.AI.ChatScope,
+		AIAllowNewConnections:   s.AI.AllowNewConnections,
+		AIMCPRootEnabled:        s.AI.MCPRootEnabled,
+		AIBaseURL:               s.AI.BaseURL,
+		AIModel:                 s.AI.Model,
+		AIGuardModel:            s.AI.GuardModel,
+		AIHistoryRetentionDays:  s.AI.HistoryRetentionDays,
+		AISystemPrompt:          s.AI.SystemPrompt,
+		AIAlwaysConfirmCommands: s.AI.AlwaysConfirmCommands,
+		// AIKeySet and AIKeyHint are left zero here: AppSettings has no key to report, and a
+		// caller that wants them reads them from the vault through AIKeyHint.
 	}
 }
 
@@ -141,6 +175,7 @@ func DTOToAppSettings(dto AppSettingsDTO) domain.AppSettings {
 		Theme:          dto.Theme,
 		Language:       dto.Language,
 		UIScalePercent: dto.UIScalePercent,
+		TabCloseButton: dto.TabCloseButton,
 		Ping: domain.PingSettings{
 			Enabled:         dto.PingEnabled,
 			Mode:            dto.PingMode,
@@ -189,5 +224,39 @@ func DTOToAppSettings(dto AppSettingsDTO) domain.AppSettings {
 			AutoReconnect:   &dto.AutoReconnect,
 			PreserveContext: &dto.PreserveTerminalContext,
 		},
+		// Mapped so the round-trip is honest and the dialog sees its own values back. Saving
+		// through this shape does not change the section: SettingsService.SaveSettings carries the
+		// stored copy across, and only SaveAISettings writes it, because a weakening change there
+		// has to be paid for with the master password and this path has none.
+		AI: domain.AISettings{
+			Enabled:               dto.AIEnabled,
+			Dialect:               dto.AIDialect,
+			ConfirmationMode:      dto.AIConfirmationMode,
+			ChatScope:             dto.AIChatScope,
+			AllowNewConnections:   dto.AIAllowNewConnections,
+			MCPRootEnabled:        dto.AIMCPRootEnabled,
+			BaseURL:               dto.AIBaseURL,
+			Model:                 dto.AIModel,
+			GuardModel:            dto.AIGuardModel,
+			HistoryRetentionDays:  dto.AIHistoryRetentionDays,
+			SystemPrompt:          dto.AISystemPrompt,
+			AlwaysConfirmCommands: dto.AIAlwaysConfirmCommands,
+		},
 	}
+}
+
+// AIKeyHint turns the stored endpoint key into the only facts about it the settings dialog is
+// allowed to show: whether one exists, and a tail that tells two of them apart.
+//
+// A key shorter than twelve characters gets no tail at all rather than its last four — for a key
+// that short, "the last four" is the whole secret, and a hint that distinguishes nothing is
+// cheaper than one that quotes a credential into a webview.
+func AIKeyHint(key []byte) (set bool, hint string) {
+	if len(key) == 0 {
+		return false, ""
+	}
+	if len(key) < 12 {
+		return true, "••••"
+	}
+	return true, "…" + string(key[len(key)-4:])
 }

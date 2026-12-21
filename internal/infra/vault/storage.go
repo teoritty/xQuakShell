@@ -56,20 +56,41 @@ func readVaultBytes(dir string) ([]byte, error) {
 	return raw, nil
 }
 
+// EnvelopeBackupPath is where the pre-hybrid copy of a version 1 envelope lands:
+// vault.age.envelope-v1.bak.
+//
+// It lives outside BackupPath's numbering because the two version numbers describe different
+// things and would collide: an envelope-1 vault at schema 5 is exactly the file this upgrade
+// targets, and naming its copy after schema 5 would fight with any future schema-5 backup and
+// claim to hold an older schema it does not.
+func EnvelopeBackupPath(dir string) string {
+	return filepath.Join(dir, vaultFileName+".envelope-v1.bak")
+}
+
 // BackupVaultFile copies the vault aside before a schema migration rewrites it, naming the copy
 // after the version being left behind: vault.age.v3.bak.
+func BackupVaultFile(dir string, fromVersion int) error {
+	return backupVaultCopy(dir, BackupPath(dir, fromVersion))
+}
+
+// BackupEnvelopeFile copies the vault aside before the envelope upgrade rewrites it.
+func BackupEnvelopeFile(dir string) error {
+	return backupVaultCopy(dir, EnvelopeBackupPath(dir))
+}
+
+// backupVaultCopy files a byte copy of the vault at target, keeping any existing one.
 //
-// It refuses to overwrite an existing backup. The file it would clobber is the last copy of the
-// data as it stood before the first migration to run, and a second attempt - a crash mid-upgrade,
-// a downgrade and re-upgrade - would replace that original with already-migrated bytes, which is
-// the one thing a backup must never do. Nothing deletes these: they hold someone's keys, and an
-// application that silently disposes of the only pre-migration copy has no way to be right.
+// Refusing to overwrite an existing backup is the point. The file it would clobber is the last
+// copy of the data as it stood before the first migration to run, and a second attempt - a crash
+// mid-upgrade, a downgrade and re-upgrade - would replace that original with already-migrated
+// bytes, which is the one thing a backup must never do. Nothing deletes these: they hold
+// someone's keys, and an application that silently disposes of the only pre-migration copy has
+// no way to be right.
 //
 // The copy carries no plaintext; it is the same age-encrypted file under the same master
 // password, so it is exactly as safe at rest as the vault itself.
-func BackupVaultFile(dir string, fromVersion int) error {
+func backupVaultCopy(dir, target string) error {
 	source := FilePath(dir)
-	target := BackupPath(dir, fromVersion)
 
 	if _, err := os.Stat(target); err == nil {
 		return nil

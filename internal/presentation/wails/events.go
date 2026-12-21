@@ -19,6 +19,7 @@ const (
 	EventSFTPReady                  = "SFTPReady"
 	EventTerminalReady              = "TerminalReady"
 	EventPingUpdated                = "PingUpdated"
+	EventPingCycleUpdated           = "PingCycleUpdated"
 	EventTransferCompleted          = "TransferCompleted"
 	EventFileEdited                 = "FileEdited"
 	EventPluginContributionsChanged = "PluginContributionsChanged"
@@ -38,6 +39,23 @@ const (
 	EventPluginDialogClosed         = "PluginDialogClosed"
 	EventPluginDialogError          = "PluginDialogError"
 	EventPluginNodeDetails          = "PluginNodeDetails"
+	// EventAIChat streams one step of an agent loop to the chat panel. Several chat doors can be
+	// open at once and the payload names which one, so the panel filters on the chat id rather
+	// than on there being only one sender.
+	EventAIChat = "ai:chat"
+	// The confirmation pair mirrors the forwarded-agent one: a required event opens the dialog
+	// and carries everything needed to answer it, a closed event withdraws it. The closed event
+	// always follows, including when the wait ended on its own deadline - a dialog that outlives
+	// the call it belongs to can still be approved by whoever finds it, which is the outcome the
+	// timeout exists to prevent.
+	EventAIConfirmRequired = "AIConfirmRequired"
+	EventAIConfirmClosed   = "AIConfirmClosed"
+	// EventSFTPUnavailable tells the file panel why its browser never became ready: the
+	// server rejected the sftp subsystem outright, or accepted the request and never
+	// started it. Either way only the file panel is affected - the terminal streams
+	// regardless - so the panel says so instead of waiting for an SFTPReady that will
+	// never arrive.
+	EventSFTPUnavailable = "SFTPUnavailable"
 )
 
 // DiscoveryTreeChangedPayload names the connection and the node whose branch changed (ADR-014).

@@ -45,11 +45,11 @@
   "baseline": {
     "files": {
       "frontend/src/lib/AuditLogView.svelte": {
-        "codeLines": 434,
-        "scriptCodeLines": 85
+        "codeLines": 426,
+        "scriptCodeLines": 84
       },
       "frontend/src/lib/ConnectionDetails.svelte": {
-        "codeLines": 290,
+        "codeLines": 293,
         "scriptCodeLines": 210
       },
       "frontend/src/lib/FileTree.svelte": {
@@ -120,9 +120,9 @@
         "nesting": 1
       },
       "frontend/src/events/subscribe.ts::subscribeToEvents": {
-        "codeLines": 146,
+        "codeLines": 129,
         "params": 0,
-        "nesting": 2
+        "nesting": 1
       },
       "frontend/src/lib/PermissionsDialog.svelte::handleApply": {
         "codeLines": 26,

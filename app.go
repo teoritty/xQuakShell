@@ -207,6 +207,48 @@ func (a *App) ResolveAgentConfirm(sessionID, requestID, decision string) error {
 	return a.api.ResolveAgentConfirm(sessionID, requestID, decision)
 }
 
+// The AI chat door; every rule behind these lines lives in presentation's handlers_ai.go.
+
+func (a *App) AISendMessage(chatID, sessionID, text, localRoot string) error {
+	return a.api.AISendMessage(chatID, sessionID, text, localRoot)
+}
+
+func (a *App) AICancelChat(chatID string) error {
+	return a.api.AICancelChat(chatID)
+}
+
+func (a *App) AIChatHistory(chatID string) []presentation.MessageDTO {
+	return a.api.AIChatHistory(chatID)
+}
+
+func (a *App) AIChatHistoryList() ([]presentation.AIChatSummaryDTO, error) {
+	return a.api.AIChatHistoryList()
+}
+
+func (a *App) AIRestoreChat(chatID, savedChatID string) error {
+	return a.api.AIRestoreChat(chatID, savedChatID)
+}
+
+func (a *App) AIResolveConfirm(sessionID, requestID string, allow bool) error {
+	return a.api.AIResolveConfirm(sessionID, requestID, allow)
+}
+
+func (a *App) SaveAISettings(ai presentation.AISettingsDTO, masterPassword string) error {
+	return a.api.SaveAISettings(ai, masterPassword)
+}
+
+func (a *App) SetAIKey(key string) error {
+	return a.api.SetAIKey(key)
+}
+
+func (a *App) AIGetPairing() (presentation.AIPairingDTO, error) {
+	return a.api.AIGetPairing()
+}
+
+func (a *App) AIRotatePairingToken() error {
+	return a.api.AIRotatePairingToken()
+}
+
 func (a *App) ResolvePeerTrust(sessionID, action, fingerprint string) error {
 	return a.api.ResolvePeerTrust(sessionID, action, fingerprint)
 }
@@ -489,6 +531,10 @@ func (a *App) GetPingResults() []presentation.PingResultDTO {
 
 func (a *App) PingConnection(connID string) {
 	a.api.PingConnection(connID)
+}
+
+func (a *App) RefreshPings() {
+	a.api.RefreshPings()
 }
 
 func (a *App) ListLocalPath(dirPath string, includeHidden bool) ([]presentation.LocalNodeDTO, error) {

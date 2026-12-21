@@ -30,12 +30,17 @@ const (
 // path-like choice that only makes sense on one machine, and AllowUnsandboxedFallback exists for one
 // machine whose confinement fails. Their wire types below simply have no such field, so it can
 // neither leave nor arrive.
+//
+// tabCloseButton is device-local like the interface scale: it answers to the input device - a touch
+// screen has no hover - and the synced appearance section decodes strictly, so a new field there
+// would make every older device reject the whole section.
 var settingClasses = map[string]SettingClass{
 	"lockout":            SettingTrust,
 	"terminal":           SettingSynced,
 	"theme":              SettingSynced,
 	"language":           SettingSynced,
 	"uiScalePercent":     SettingDeviceLocal,
+	"tabCloseButton":     SettingDeviceLocal,
 	"ping":               SettingSynced,
 	"transfer":           SettingSynced,
 	"sessionHotkeys":     SettingSynced,
@@ -48,6 +53,13 @@ var settingClasses = map[string]SettingClass{
 	"debug":              SettingDeviceLocal,
 	"updates":            SettingSynced,
 	"reconnect":          SettingSynced,
+	// AI posture never leaves the device. ConfirmationMode, ChatScope, AllowNewConnections and
+	// MCPRootEnabled decide how much an agent may do here without anybody being asked, so a synced
+	// section would hand another device the answer to that question — and SettingTrust would only
+	// make a pushed downgrade wait for a password, not refuse it. BaseURL and Model are device-local
+	// for a second reason: the key that authorizes them is in this vault alone, so a synced endpoint
+	// is an endpoint that cannot be used.
+	"ai": SettingDeviceLocal,
 }
 
 // SettingClassOf reports the class of one AppSettings field by its json name.

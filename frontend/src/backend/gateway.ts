@@ -38,6 +38,19 @@ export interface PluginSourceDTO {
   lastFetchedAt?: string;
 }
 
+// Mirrors internal/presentation/wails/AIChatSummaryDTO - one row of the saved-chat history
+// dialog. Hand-written like the other DTO mirrors here: the generated models.ts is regenerated
+// wholesale, and this is the shape the compiler checks the dialog against. A summary deliberately
+// has no transcript field; the restore RPC is what carries messages back.
+export interface AIChatSummaryDTO {
+  chatId: string;
+  sessionId: string;
+  connectionName?: string;
+  updatedAt: string;
+  preview: string;
+  messageCount: number;
+}
+
 // --- Transfer conflict planning (FileZilla-style existing-file handling) ---
 // Mirrors the Go DTOs in internal/presentation/wails/dto_transfers.go. Defined
 // here (the backend seam) rather than in api/ so the dependency direction stays
@@ -95,6 +108,19 @@ export interface ExecutePlanDTO {
 // method proxied away and assert the wrapper degrades instead of throwing. Deleting a guard
 // turns one of those red, which is the correct outcome and the reason this comment names them.
 export interface AppGateway extends SyncGateway, TeamGateway {
+  // AI chat door: the send blocks for the whole agent turn and streams its steps as `ai:chat`.
+  AICancelChat(arg1: string): Promise<void>;
+
+  AIChatHistory(arg1: string): Promise<Array<wails.MessageDTO>>;
+
+  AIChatHistoryList(): Promise<Array<AIChatSummaryDTO>>;
+
+  AIResolveConfirm(arg1: string, arg2: string, arg3: boolean): Promise<void>;
+
+  AIRestoreChat(arg1: string, arg2: string): Promise<void>;
+
+  AISendMessage(arg1: string, arg2: string, arg3: string, arg4: string): Promise<void>;
+
   AddGitHubRepository(arg1: wails.AddGitHubRepositoryRequest): Promise<void>;
 
   CancelTransfer(arg1: string): Promise<void>;
@@ -353,6 +379,8 @@ export interface AppGateway extends SyncGateway, TeamGateway {
 
   PingConnection(arg1: string): Promise<void>;
 
+  RefreshPings(): Promise<void>;
+
   PlanUpload(arg1: string, arg2: Array<string>, arg3: string): Promise<TransferPlanDTO>;
 
   PlanDownload(arg1: string, arg2: Array<string>, arg3: string): Promise<TransferPlanDTO>;
@@ -417,6 +445,12 @@ export interface AppGateway extends SyncGateway, TeamGateway {
 
   RemovePeerTrust(arg1: string, arg2: string): Promise<void>;
 
+  SaveAISettings(arg1: wails.AISettingsDTO, arg2: string): Promise<void>;
+
+  AIGetPairing(): Promise<wails.AIPairingDTO>;
+
+  AIRotatePairingToken(): Promise<void>;
+
   SaveConnection(arg1: wails.ConnectionDTO): Promise<wails.ConnectionDTO>;
 
   SaveFolder(arg1: wails.FolderDTO): Promise<wails.FolderDTO>;
@@ -446,6 +480,8 @@ export interface AppGateway extends SyncGateway, TeamGateway {
   SelectPluginSourceDir(): Promise<string>;
 
   SendTerminalInput(arg1: string, arg2: string, arg3: string): Promise<void>;
+
+  SetAIKey(arg1: string): Promise<void>;
 
   SetGitHubRepositoryTrust(arg1: wails.SetGitHubRepositoryTrustRequest): Promise<void>;
 

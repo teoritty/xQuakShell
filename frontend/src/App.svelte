@@ -37,6 +37,7 @@
   import { getSettings, applyAppearanceSettings } from './actions/settingsActions';
   import { parseHotkeyEvent } from './hotkeys/hotkeys';
   import WelcomeScreen from './lib/WelcomeScreen.svelte';
+  import AIHomeDock from './lib/ai/AIHomeDock.svelte';
   import { DEFAULT_APP_HOTKEYS, hotkeysFromSettings } from './hotkeys/appHotkeys';
   import MultiInputBar from './lib/terminalTools/MultiInputBar.svelte';
   import { toggleMultiInputPicker, stopMultiInputIfRunning } from './stores/terminalTools';
@@ -245,12 +246,20 @@
           on:sync={() => openSettings('sync')}
         />
       </div>
-      <div class="session-area">
-        {#if !$hasOpenTabs}
-          <WelcomeScreen {hotkeys} on:settings={() => openSettings()} />
-        {:else}
-          <TileGrid />
-        {/if}
+      <!-- The top bar spans the full width and never moves: the session area and the AI dock
+           share the row under it, the way a session's file column sits under its tile header.
+           A dock beside main-area would squeeze the top bar and slide the action icons left. -->
+      <div class="content-row">
+        <div class="session-area">
+          {#if !$hasOpenTabs}
+            <WelcomeScreen {hotkeys} on:settings={() => openSettings()} />
+          {:else}
+            <TileGrid />
+          {/if}
+        </div>
+        <!-- The window-less AI chat door: visibility is its own store's, so opening the first
+             connection never closes a conversation the user is in the middle of. -->
+        <AIHomeDock />
       </div>
     </div>
   </div>
@@ -368,10 +377,18 @@
     justify-content: center;
   }
 
+  .content-row {
+    display: flex;
+    flex: 1;
+    min-height: 0;
+    overflow: hidden;
+  }
+
   .session-area {
     display: flex;
     flex-direction: column;
     flex: 1;
+    min-width: 0;
     min-height: 0;
     overflow: hidden;
     position: relative;

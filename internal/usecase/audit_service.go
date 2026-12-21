@@ -215,6 +215,69 @@ func (s *AuditService) RecordCommand(ctx context.Context, sessionID, line string
 	return s.EnforceRetention(ctx)
 }
 
+// RecordAIOp writes one operations-broker decision into the same log the typed commands go to, so an
+// incident review reads the agent's action next to the human's in one timeline. The category is what
+// keeps them separable in the audit view; the shape of the line is the same key=value form the
+// plugin security events use, so one reader parses both.
+func (s *AuditService) RecordAIOp(ctx context.Context, op domain.AIOpAudit) error {
+	if s.repo == nil || !s.IsEnabled() {
+		return nil
+	}
+	// A tool argument is model-authored text describing work done on someone else's machine, so it
+	// gets the same secret treatment as a command typed at a terminal: the per-session sanitizer
+	// knows what a prompted password looked like in that session's output, and the caller opted into
+	// session secret logging or did not.
+	detail := op.Detail
+	redacted := false
+	if op.SessionID != "" && !s.SessionLogSecretsEnabled() {
+		if san := s.getSanitizer(op.SessionID); san != nil {
+			detail, redacted = san.SanitizeInput(detail)
+		}
+	}
+	entry := domain.AuditEntry{
+		Timestamp:      time.Now(),
+		Category:       domain.AuditCategoryAI,
+		SessionID:      op.SessionID,
+		ConnectionID:   op.ConnectionID,
+		Input:          formatAIOpAuditLine(op, detail),
+		Redacted:       redacted,
+	}
+	if err := s.repo.Append(ctx, entry); err != nil {
+		slog.Error("audit append failed", "err", err)
+		return domain.ErrAuditLogWrite
+	}
+	return s.EnforceRetention(ctx)
+}
+
+// formatAIOpAuditLine names the fields an investigation filters on: who asked, what was asked for,
+// how it was classified, what the policy decided and whether it went ahead.
+//
+// Only the tool name and the detail go through safeAuditValue, and those are exactly the two that
+// did not originate in this process: the tool name arrives from the model, and the detail carries
+// whatever a remote host or a refused dialog said. Both are therefore able to arrive carrying a
+// space or an '=', which in an unfiltered line would be a second field - including a second result=.
+func formatAIOpAuditLine(op domain.AIOpAudit, detail string) string {
+	result := "allowed"
+	if op.Denied {
+		result = "denied"
+	}
+	line := "[ai] door=" + string(op.Origin.Door) +
+		" tool=" + safeAuditValue(op.Tool) +
+		" class=" + string(op.Class) +
+		" verdict=" + string(op.Verdict) +
+		" result=" + result
+	if op.SessionID != "" {
+		line += " session=" + op.SessionID
+	}
+	if op.ConnectionID != "" {
+		line += " connection=" + op.ConnectionID
+	}
+	if detail != "" {
+		line += " detail=" + safeAuditValue(detail)
+	}
+	return line
+}
+
 func (s *AuditService) Search(ctx context.Context, query string, filter domain.AuditSearchFilter) ([]domain.AuditEntry, error) {
 	if s.repo == nil {
 		return nil, fmt.Errorf("audit log not available")

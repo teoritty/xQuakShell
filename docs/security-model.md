@@ -109,6 +109,64 @@ Denied calls return `ErrCapabilityDenied` and are audit-logged without secret ma
 
 The gate also applies a version check: a method mapped to an above-baseline capability feature is allowed only if the plugin negotiated a version that reaches it (ADR-012). The capability grant remains the authorization boundary; the version check is additive.
 
+## AI operations (ADR-025)
+
+An AI integration drives the user's real sessions from two places at once: a chat panel inside the
+session window, and an external MCP harness (Claude Code and any other MCP client) talking to the
+running application. Full decision and rationale: [adr/025-ai-operations-broker.md](adr/025-ai-operations-broker.md).
+
+**Principal added**: a remote LLM, driven by text that includes output of the very machines it is
+allowed to touch. Prompt injection through remote logs, file contents and command responses is the
+primary attack here, not a hypothetical one — so this section is written from the assumption that the
+requester is hostile, and every control below is enforced in the core rather than in the thing that
+asks.
+
+| New surface | Exposure | Control |
+|---|---|---|
+| Outbound: app → user-configured LLM endpoint | A new egress path from the core itself, not through a plugin's network proxy | Base URL the user typed, nothing else; TLS; the API key lives in the vault; no telemetry; the audit log records operations, never payloads carrying secrets |
+| Inbound: localhost listener for the MCP bridge | Any process running as the same user may try to drive the user's servers | 127.0.0.1-only ephemeral port; bearer token minted only by the settings UI, stored in a user-ACL'd file, compared in constant time; rotate and revoke in the UI; the bridge's handshake pins app version **and** protocol version and fails loudly on a mismatch; the master switch closes the listener |
+| The model as an actor | Injection pivots to another server, or to a destructive action | One broker through which every AI-originated call passes; three confirmation modes enforced at the broker, never at a door; chat scope pins a panel to its own session; `allowNewConnections` off by default; in strict mode the **choice of target** is itself confirmed |
+| Credential exposure | The model asks, and keys answer | By construction — see below |
+| Policy weakening | An unlocked workstation flips strict → bypass | Moving to a weaker confirmation mode requires the master password, on the same code path as a weakened plugin trust setting, and answers a wrong password and a locked vault with one error |
+| A door skipping the broker | Two doors, one trusted | The doors carry an origin tag (`chat` / `mcp`) used for scoping and audit only, and never as authorization of its own |
+
+**AI never receives vault material.** This is not a redaction rule; it is the shape of the feature. A
+model names sessions, paths and commands, and the core resolves credentials at the moment it dials,
+exactly as [agent forwarding (ADR-022)](adr/022-agent-forwarding.md) lets a remote sshd sign with a
+key the caller never exposes. No SSH private key, no password, no recovery key and no vault content
+ever enters a prompt or a tool result, and `list_targets` / `session_state` return non-secret metadata
+only. The AI API key is itself vault material and is held to the same standard as a connection secret:
+it is **not** part of `AppSettings` (which crosses the bridge as a DTO), it is an additive optional
+field in `VaultData` written through a dedicated write-only RPC, and `GetSettings` returns only a
+masked hint — `set: true` and a four-character tail. It round-trips to the frontend no more than a
+connection password does (see [Connection field secrets](#connection-field-secrets)).
+
+A refusal is answered structurally, with the reason ("AI operations are disabled in settings"), so the
+model can relay it without being handed internals — and is audit-logged, like every other policy
+denial in this document.
+
+**Failure postures** — what each broken precondition does, all of them deny rather than allow:
+
+| Condition | Outcome |
+|---|---|
+| Master switch off | No AI UI, MCP listener closed, the broker refuses every call regardless of what the frontend claims. The frontend hides the controls; the broker does not depend on it having done so |
+| Vault locked | Zero targets, `open` impossible, every call refused with a reason. Locking the vault removes the feature's reach, as it removes every session's |
+| Application not running | The bridge exits non-zero and the harness is told "xQuakShell is not running". There is no store of credentials for a bridge to read offline |
+| Guard model unreachable, or its verdict malformed | Manual confirmation. Never a pass, and never a silent retry |
+| Confirmation unanswered | Timeout denies, and the MCP tool call fails with "user confirmation timed out". An absent user is not consent |
+| An AI open of a host whose key is not in `known_hosts` | Refused before connecting, with "connect once manually first". Auto-trust is never available (CLAUDE.md §2.1), and an interactive host-key prompt with nobody at a keyboard is a stall, not a boundary |
+
+The confirmation dialog names **which door asked**, because "Claude Code wants to run …" and "the chat
+in server1 wants to run …" are different decisions, and an audit record that does not distinguish them
+answers nothing afterwards. An arguments digest goes into the audit record; the user is shown the full
+argument text, never the digest in its place.
+
+Local files are fenced the way the host fences everything else: the model never chooses a free local
+path. Uploads read only from a root the user already planted (the local file manager's current
+directory for the chat door, the harness's working directory for the MCP door), downloads land in a
+per-session staging directory under the app data directory, and every path is still checked against
+escaping its root by the zone port that owns that filesystem ([ADR-007](adr/007-host-filesystem-trust.md)).
+
 ## API version handshake (ADR-012)
 
 Plugin API compatibility is negotiated at `initialize`, not trusted from the static manifest. The host advertises its full API descriptor (envelope version + per-capability versions and feature flags) and re-checks the plugin's `requires` against the **live** registry, failing closed on any skew. The host is the sole authority: a plugin's echoed descriptor is never trusted for enforcement. Incompatibilities surface as `-32009` (version) / `-32010` (missing feature) and are logged.

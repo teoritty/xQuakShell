@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { formatConnection, formatTimestamp, isDenied } from './auditEntryView';
+import { auditTabLabelKey, auditTabsFor, formatConnection, formatTimestamp, isDenied } from './auditEntryView';
 import type { AuditEntry } from '../api/settings';
 
 function entry(overrides: Partial<AuditEntry>): AuditEntry {
@@ -34,6 +34,20 @@ function entry(overrides: Partial<AuditEntry>): AuditEntry {
   const en = formatTimestamp('2026-08-20T10:30:00Z', 'en-US');
   const ru = formatTimestamp('2026-08-20T10:30:00Z', 'ru-RU');
   assert.notEqual(en, ru, 'a formatted timestamp must follow the locale it is given');
+}
+
+// The AI audit tab exists only while the master switch is on: with AI off there are no AI rows, and
+// a tab that can only ever be empty is a suggestion the application is doing something it denies.
+{
+  const off = auditTabsFor(false);
+  assert.equal(off.includes('ai'), false, 'no AI tab while AI is disabled');
+  assert.deepEqual(off, ['command', 'system'], 'the two tabs that predate AI stay in order');
+
+  const on = auditTabsFor(true);
+  assert.deepEqual(on, ['command', 'system', 'ai'], 'the AI tab lands last, after the two it joins');
+  for (const tab of auditTabsFor(true)) {
+    assert.match(auditTabLabelKey(tab), /^audit\.tab\./, `tab '${tab}' needs a caption key`);
+  }
 }
 
 {

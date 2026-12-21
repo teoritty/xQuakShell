@@ -65,9 +65,27 @@
   border-radius: 2px;
 }
 
-.remote-tree .toolbar-btn:hover {
+.remote-tree .toolbar-btn:not(:disabled):hover {
   background: var(--bg-hover);
   color: var(--text-primary);
+}
+
+/* The re-ping button while the user's cycle runs: present but untouchable,
+   one request per in-flight cycle. A second click would only coalesce into
+   the same queued cycle, so the disabled state costs nothing. */
+.remote-tree .toolbar-btn:disabled {
+  cursor: default;
+  opacity: 0.45;
+}
+
+/* The re-ping button borrows the row spinner's Loader2 while that cycle runs.
+   Kept off .ping-spinner: the row's sizing rules target the dot slot, the
+   toolbar needs only the rotation. */
+.remote-tree .tree-toolbar .ping-spin {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  animation: remote-tree-spin 1s linear infinite;
 }
 
 .remote-tree .toolbar-spacer {

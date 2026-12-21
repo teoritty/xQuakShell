@@ -1,9 +1,9 @@
-import { writable } from 'svelte/store';
+import { writable, type Writable } from 'svelte/store';
 import { getRuntime } from '../backend/context';
 import {
   folders, connections, sessions, identities,
   vaultUnlocked, transfers, transferCompleted, pendingHostKey, enqueuePeerTrust,
-  pingResults, editingFiles, activeTabId, updateStatus,
+  pingResults, pingRunning, editingFiles, activeTabId, updateStatus,
   type Session, type SessionEmbed,
   type TransferItem, type HostKeyEvent, type PeerTrustEvent, type PingResult,
 } from '../stores/appState';
@@ -39,6 +39,7 @@ import {
   type PassphrasePromptEvent,
 } from '../stores/passphrasePromptState';
 import { enqueueAgentConfirm, dropAgentConfirm, type AgentConfirmEvent } from '../stores/agentConfirmState';
+import { subscribeAIEvents } from './aiEvents';
 
 // SFTPReady is a one-shot broadcast emitted once per session right after the
 // remote filesystem is up. A FileTree component mounts only after its session
@@ -59,6 +60,28 @@ export function latchSftpReady(sessionId: string, initialPath = '/'): void {
   sftpReadyPaths.update((m) => {
     const next = new Map(m);
     next.set(sessionId, initialPath);
+    return next;
+  });
+}
+
+// SFTPUnavailable is the counterpart of SFTPReady: the backend says the file
+// browser will never come up, and why - "unavailable" (the server rejected the
+// subsystem) or "timeout" (it accepted the request and never started it, the
+// shape of an SSH-only server without sftp). The terminal is unaffected either
+// way; the file pane must stop waiting for a ready event that will never arrive
+// and say so, instead of spinning "Connecting SFTP..." forever.
+// Value = the reason code, mapped to copy by the pane.
+export const sftpUnavailability = writable<Map<string, string>>(new Map());
+
+// Drop one session from a per-session Map store, keeping the instance if the
+// session was not in it - a no-op update would still wake every subscriber.
+// The two sftp latches share this because both are cleared by both session-end
+// events, and a latch left behind would brand a future session's pane.
+function dropSessionFrom(store: Writable<Map<string, string>>, sessionId: string): void {
+  store.update((m) => {
+    if (!m.has(sessionId)) return m;
+    const next = new Map(m);
+    next.delete(sessionId);
     return next;
   });
 }
@@ -101,6 +124,11 @@ function subscribeTrustPrompts(rt: NonNullable<ReturnType<typeof getRuntime>>): 
     if (!data?.requestId) return;
     dropAgentConfirm(data.requestId);
   });
+
+  // An AI tool call waiting for approval is the same shape as the two above - one request id, one
+  // dialog, one withdrawal event whichever way the wait ended - and its chat steps ride the same
+  // pass, keyed by the chat id each one names.
+  subscribeAIEvents(rt);
 }
 
 /**
@@ -153,26 +181,58 @@ function subscribeLocalTerminalLifecycle(rt: NonNullable<ReturnType<typeof getRu
   });
 }
 
+// Ping in its two event flavours: the streamed results and the cycle bracket
+// around them. Its own function because subscribeToEvents is at its size
+// budget, and both events belong to one piece of UI state anyway.
+function subscribePing(rt: NonNullable<ReturnType<typeof getRuntime>>): void {
+  rt.EventsOn('PingUpdated', (data: PingResult[]) => {
+    const map = new Map<string, PingResult>();
+    if (Array.isArray(data)) {
+      for (const r of data) map.set(r.connectionId, r);
+    }
+    pingResults.set(map);
+  });
+
+  // The cycle bracket gates the manual re-ping button: without it a click
+  // during a running cycle only ever logged "cycle skipped, previous still
+  // running" and looked dead.
+  rt.EventsOn('PingCycleUpdated', (data: { running: boolean }) => {
+    pingRunning.set(!!data?.running);
+  });
+}
+
+// The file browser's two one-shot verdicts, kept together: SFTPReady says where
+// to open, SFTPUnavailable says why nothing will open. A pane needs both from
+// the latch stores, because either can fire while its component is unmounted.
+function subscribeFileBrowser(rt: NonNullable<ReturnType<typeof getRuntime>>): void {
+  rt.EventsOn('SFTPReady', (data: { sessionId: string; initialPath?: string }) => {
+    if (!data?.sessionId) return;
+    latchSftpReady(data.sessionId, data.initialPath || '/');
+  });
+
+  rt.EventsOn('SFTPUnavailable', (data: { sessionId: string; reason?: string }) => {
+    if (!data?.sessionId) return;
+    sftpUnavailability.update((m) => {
+      const next = new Map(m);
+      next.set(data.sessionId, data.reason || 'unavailable');
+      return next;
+    });
+  });
+}
+
 export function subscribeToEvents(): void {
   const rt = getRuntime();
   if (!rt) return;
 
   subscribeTerminalOutput(rt);
   subscribeLocalTerminalLifecycle(rt);
-
-  rt.EventsOn('SFTPReady', (data: { sessionId: string; initialPath?: string }) => {
-    if (!data?.sessionId) return;
-    latchSftpReady(data.sessionId, data.initialPath || '/');
-  });
+  subscribePing(rt);
+  subscribeFileBrowser(rt);
 
   rt.EventsOn('SessionStateChanged', (data: Session) => {
     if (data.state === 'closed') {
-      sftpReadyPaths.update(m => {
-        if (!m.has(data.sessionId)) return m;
-        const next = new Map(m);
-        next.delete(data.sessionId);
-        return next;
-      });
+      dropSessionFrom(sftpReadyPaths, data.sessionId);
+      dropSessionFrom(sftpUnavailability, data.sessionId);
       disposeTerminal(data.sessionId);
     }
     sessions.update(list => {
@@ -264,12 +324,8 @@ export function subscribeToEvents(): void {
     clearPendingTerminalOutput(data.sessionId);
     clearTerminalOutputConsumer(data.sessionId);
     disposeTerminal(data.sessionId);
-    sftpReadyPaths.update(m => {
-      if (!m.has(data.sessionId)) return m;
-      const next = new Map(m);
-      next.delete(data.sessionId);
-      return next;
-    });
+    dropSessionFrom(sftpReadyPaths, data.sessionId);
+    dropSessionFrom(sftpUnavailability, data.sessionId);
     sessions.update(list => list.filter(s => s.sessionId !== data.sessionId));
   });
 
@@ -301,14 +357,6 @@ export function subscribeToEvents(): void {
   // reverse race, where the check finished before the frontend was listening.
   rt.EventsOn('UpdateAvailable', (status: UpdateStatus) => {
     updateStatus.set(status);
-  });
-
-  rt.EventsOn('PingUpdated', (data: PingResult[]) => {
-    const map = new Map<string, PingResult>();
-    if (Array.isArray(data)) {
-      for (const r of data) map.set(r.connectionId, r);
-    }
-    pingResults.set(map);
   });
 
   // ADR-014. The payload names the changed node, but the read side is a

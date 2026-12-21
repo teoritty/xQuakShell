@@ -326,6 +326,9 @@ export const updateStatus = writable<UpdateStatus>({
 });
 
 export const pingResults = writable<Map<string, PingResult>>(new Map());
+// True while a ping cycle runs, from the PingCycleUpdated bracket the backend
+// emits around a run of PingUpdated events.
+export const pingRunning = writable<boolean>(false);
 export const platform = writable<string>('');
 
 const FAVORITES_KEY = 'xquakshell-favorites';

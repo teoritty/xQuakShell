@@ -3,8 +3,6 @@ package vault
 import (
 	"fmt"
 
-	"filippo.io/age"
-
 	"xquakshell/internal/domain"
 )
 
@@ -21,7 +19,7 @@ import (
 // from it - was a secret sitting in memory for no benefit.
 type Session struct {
 	dir    string
-	key    *age.X25519Identity
+	key    vaultKey
 	env    envelope
 	legacy bool
 }
@@ -86,7 +84,7 @@ func Open(dir, credential string) (*Session, *domain.VaultData, domain.UnlockMet
 // The single error for every failure is the point of this function. Reporting "no recovery key is
 // set" or "that was almost a key" would tell someone holding a stolen vault file which half to
 // spend their compute on.
-func openEnvelope(env *envelope, credential string) (*age.X25519Identity, domain.UnlockMethod, error) {
+func openEnvelope(env *envelope, credential string) (vaultKey, domain.UnlockMethod, error) {
 	order := []wrapKind{wrapPassword, wrapRecovery}
 	normalized := credential
 	if key, ok := domain.NormalizeRecoveryKey(credential); ok {
@@ -162,6 +160,57 @@ func (s *Session) ConvertLegacy(masterPassword string, data *domain.VaultData) e
 	return s.Save(data)
 }
 
+// ConvertEnvelope upgrades a pre-hybrid envelope on disk, backing up the original first.
+//
+// It runs quietly where the schema migration raises ErrVaultMigrationRequired because when it can
+// run at all it needs nothing from the user: an envelope with only a password wrap has no
+// credential that is not already in hand. A vault that has a recovery wrap is deliberately left
+// on version 1 - its wrap cannot be moved to the new key without the recovery key itself, and the
+// alternative, keeping the payload decryptable by the old X25519 key as well, is what the age
+// library refuses and rightly so. Those vaults upgrade at the next credential rotation, through
+// UpgradeEnvelope.
+func (s *Session) ConvertEnvelope(credential string, data *domain.VaultData) error {
+	if s == nil || s.legacy || s.env.Envelope >= CurrentEnvelopeVersion || s.HasRecoveryWrap() {
+		return nil
+	}
+	if err := BackupEnvelopeFile(s.dir); err != nil {
+		return err
+	}
+	if err := s.UpgradeEnvelope(credential); err != nil {
+		return err
+	}
+	return s.Save(data)
+}
+
+// UpgradeEnvelope moves a version 1 envelope onto a fresh hybrid vault key and re-wraps it under
+// credential. It writes nothing and backs nothing up: like Rekey, the caller decides when the
+// rewrite lands.
+//
+// The caller is responsible for the rest of the wraps. Once this returns, the payload opens only
+// to the new key, so any wrap still holding the old one would be a credential pointing at a key
+// nothing accepts - which is why ConvertEnvelope refuses to run it while a recovery wrap exists,
+// and why the credential-rotation flows are the other place it runs: there, SetRecoveryWrap
+// replaces the old wrap immediately after.
+func (s *Session) UpgradeEnvelope(credential string) error {
+	if s == nil || s.legacy || s.env.Envelope >= CurrentEnvelopeVersion {
+		return nil
+	}
+	if s.key == nil {
+		return fmt.Errorf("vault envelope upgrade: %w", domain.ErrVaultLocked)
+	}
+
+	fresh, err := newVaultKey()
+	if err != nil {
+		return err
+	}
+	s.key = fresh
+	if err := s.SetPasswordWrap(credential); err != nil {
+		return err
+	}
+	s.env.Envelope = CurrentEnvelopeVersion
+	return nil
+}
+
 // Rekey mints a fresh vault key and wraps it under the master password, discarding any wraps the
 // session held. It writes nothing.
 //
@@ -183,16 +232,23 @@ func (s *Session) Rekey(masterPassword string) error {
 }
 
 // Save encrypts the data to the vault key and atomically replaces the vault file.
+//
+// It deliberately no longer rewrites the envelope version: only CreateSession, Rekey and
+// UpgradeEnvelope know what the wraps actually are, and a session opened from a version 1 file
+// whose upgrade is deferred must keep writing version 1 bytes rather than relabel itself.
 func (s *Session) Save(data *domain.VaultData) error {
 	if s.key == nil {
 		return fmt.Errorf("vault save: %w", domain.ErrVaultLocked)
 	}
 
-	payload, err := encryptPayload(data, s.key)
+	recipient, err := recipientOf(s.key)
 	if err != nil {
 		return err
 	}
-	s.env.Envelope = CurrentEnvelopeVersion
+	payload, err := encryptPayload(data, recipient)
+	if err != nil {
+		return err
+	}
 	s.env.Payload = payload
 
 	raw, err := marshalEnvelope(&s.env)

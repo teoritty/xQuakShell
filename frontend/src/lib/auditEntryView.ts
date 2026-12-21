@@ -5,6 +5,20 @@ import type { AuditEntry } from '../api/settings';
  * one place that formats a timestamp knows which language it is formatting for.
  */
 
+export type AuditTab = 'command' | 'system' | 'ai';
+
+// The AI tab exists only while the master switch is on: with AI disabled there are no AI rows to
+// show, and an empty tab is the dialog asking to be opened. The other two tabs predate the feature
+// and never depend on it.
+export function auditTabsFor(aiEnabled: boolean): AuditTab[] {
+  return aiEnabled ? ['command', 'system', 'ai'] : ['command', 'system'];
+}
+
+/** The pack key holding a tab's caption. */
+export function auditTabLabelKey(tab: AuditTab): string {
+  return tab === 'command' ? 'audit.tab.commands' : `audit.tab.${tab}`;
+}
+
 /** True for an entry recording that the host refused something. */
 export function isDenied(entry: AuditEntry): boolean {
   return entry.input.includes('result=denied');

@@ -8,6 +8,7 @@
   import { createEventDispatcher } from 'svelte';
   import { AlertTriangle } from 'lucide-svelte';
   import Modal from '../Modal.svelte';
+  import BusySpinner from '../BusySpinner.svelte';
   import { isSupportedRepositoryURL } from '../forgeRepo';
 
   export let show = false;
@@ -30,14 +31,22 @@
     if (!valid || busy) return;
     dispatch('add', { url: url.trim(), trusted });
   }
+
+  // While the repository is being checked the dialog cannot be dismissed: the registration runs to
+  // completion regardless, and a dialog that vanished mid-check would leave the user unsure whether
+  // the source was added.
+  function requestClose() {
+    if (!busy) dispatch('cancel');
+  }
 </script>
 
-<Modal title={$t('plugins.sources.addTitle')} {show} on:close={() => dispatch('cancel')}>
+<Modal title={$t('plugins.sources.addTitle')} {show} on:close={requestClose}>
   <div class="add-body">
     <label class="field">
       <span>{$t('plugins.sources.urlLabel')}</span>
       <input
         type="text"
+        disabled={busy}
         bind:value={url}
         placeholder="https://github.com/owner/plugin"
         on:keydown={(e) => e.key === 'Enter' && submit()}
@@ -48,7 +57,7 @@
     {/if}
 
     <label class="checkbox-row">
-      <input type="checkbox" bind:checked={trusted} />
+      <input type="checkbox" disabled={busy} bind:checked={trusted} />
       {$t('security.plugin.source.trustThis')}
     </label>
 
@@ -58,12 +67,19 @@
         <span>{$t('security.plugin.source.untrustedNote')}</span>
       </div>
     {/if}
+
+    {#if busy}
+      <div class="checking" role="status" aria-live="polite">
+        <BusySpinner size={13} />
+        <span>{$t('plugins.sources.checkingNote')}</span>
+      </div>
+    {/if}
   </div>
 
   <div class="dialog-actions">
     <button class="secondary" disabled={busy} on:click={() => dispatch('cancel')}>{$t('common.cancel')}</button>
-    <button class="primary" disabled={!valid || busy} on:click={submit}>
-      {busy ? $t('plugins.sources.checking') : $t('common.add')}
+    <button class="primary with-icon" disabled={!valid || busy} on:click={submit}>
+      {#if busy}<BusySpinner />{$t('plugins.sources.checking')}{:else}{$t('common.add')}{/if}
     </button>
   </div>
 </Modal>
@@ -115,5 +131,22 @@
     color: var(--warning);
     font-size: 11.5px;
     line-height: 1.45;
+  }
+
+  .checking {
+    display: flex;
+    align-items: center;
+    gap: 7px;
+    padding: 8px 10px;
+    border-radius: 5px;
+    background: var(--bg-input);
+    color: var(--text-secondary);
+    font-size: 11.5px;
+  }
+
+  .with-icon {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
   }
 </style>

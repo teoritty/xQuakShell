@@ -178,6 +178,7 @@ type AppSettings struct {
 	Theme              string                 `json:"theme"`
 	Language           string                 `json:"language,omitempty"`
 	UIScalePercent     int                    `json:"uiScalePercent"`
+	TabCloseButton     string                 `json:"tabCloseButton,omitempty"`
 	Ping               PingSettings           `json:"ping"`
 	Transfer           TransferSettings       `json:"transfer"`
 	SessionHotkeys     SessionHotkeysSettings `json:"sessionHotkeys"`
@@ -190,6 +191,9 @@ type AppSettings struct {
 	Debug              DebugSettings          `json:"debug"`
 	Updates            UpdateSettings         `json:"updates"`
 	Reconnect          ReconnectSettings      `json:"reconnect"`
+	// Additive, and the vault schema does not move: a vault written before this section existed
+	// decodes to its zero value, and AISettings.Normalized supplies the safe shape from there.
+	AI AISettings `json:"ai"`
 }
 
 type PluginSettings struct {

@@ -4,6 +4,7 @@ import (
 	"fmt"
 
 	"xquakshell/internal/domain"
+	"xquakshell/internal/usecase"
 )
 
 // --- Settings ---
@@ -14,7 +15,17 @@ func (a *AppAPI) GetSettings() (AppSettingsDTO, error) {
 	if err != nil {
 		return AppSettingsDTO{}, err
 	}
-	return AppSettingsToDTO(s), nil
+	dto := AppSettingsToDTO(s)
+	// The AI endpoint key is the one setting the dialog may learn about but never receive, so the
+	// hint is computed here, from the vault, and the bytes stay inside this process. A vault this
+	// call cannot read reports "no key", which is the safe direction: the field shows empty rather
+	// than asserting a credential nobody has confirmed is there.
+	if a.vaultRepo != nil && a.vaultRepo.IsUnlocked() {
+		if data, err := a.vaultRepo.GetData(); err == nil {
+			dto.AIKeySet, dto.AIKeyHint = AIKeyHint(data.AIKey)
+		}
+	}
+	return dto, nil
 }
 
 // SaveSettings persists application settings to the vault and applies them.
@@ -82,6 +93,40 @@ func (a *AppAPI) PingConnection(connID string) {
 	if a.pingMgr != nil {
 		a.pingMgr.PingByConnectionID(a.reqCtx(), connID)
 	}
+}
+
+// RefreshPings starts an immediate full ping cycle for every connection. The
+// results never travel through this call's return: they arrive as the usual
+// PingUpdated events, so the handler only starts the cycle.
+func (a *AppAPI) RefreshPings() {
+	if a.pingMgr != nil {
+		a.pingMgr.RefreshAll(a.reqCtx())
+	}
+}
+
+// restartPing applies ping settings and starts the manager with the callback that publishes
+// results to the frontend. Both the unlock path and a settings save need exactly this, and having
+// it twice is what let the two drift apart in the first place.
+func (a *AppAPI) restartPing(settings domain.PingSettings) {
+	if a.pingMgr == nil {
+		return
+	}
+	a.pingMgr.UpdateSettings(settings)
+	a.pingMgr.Start(func(results []usecase.PingResult) {
+		if a.ctx == nil {
+			return
+		}
+		dtos := make([]PingResultDTO, 0, len(results))
+		for _, r := range results {
+			dtos = append(dtos, PingResultDTO{ConnectionID: r.ConnectionID, Reachable: r.Reachable, LatencyMs: r.LatencyMs})
+		}
+		a.emit(EventPingUpdated, dtos)
+	}, func(running bool) {
+		if a.ctx == nil {
+			return
+		}
+		a.emit(EventPingCycleUpdated, PingCycleStateDTO{Running: running})
+	})
 }
 
 // --- Audit Log ---

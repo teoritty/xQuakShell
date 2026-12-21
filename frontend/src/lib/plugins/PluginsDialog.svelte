@@ -14,6 +14,7 @@
   import PluginDetails from './PluginDetails.svelte';
   import AddSourceDialog from './AddSourceDialog.svelte';
   import InstallFlow from './InstallFlow.svelte';
+  import ScreenStatus from './ScreenStatus.svelte';
   import {
     buildRail,
     countNeedsAttention,
@@ -41,8 +42,12 @@
   let section: PluginsSectionId = 'installed';
   let query = '';
   let errorMessage = '';
+  let noticeMessage = '';
   let busy = false;
   let busyPluginId = '';
+  // Set while an install preview runs, before the consent screen exists to show progress itself.
+  let preparingPluginId = '';
+  let preparingLocal = false;
 
   let plugins: PluginInfo[] = [];
   let sources: PluginSourceDTO[] = [];
@@ -87,7 +92,25 @@
   });
 
   function fail(message: string) {
+    noticeMessage = '';
     errorMessage = message;
+  }
+
+  /** A success line under the toolbar; ScreenStatus fades it. */
+  function notify(message: string) {
+    errorMessage = '';
+    noticeMessage = message;
+  }
+
+  // The Browse buttons are disabled while any preview runs, so a second click cannot start a
+  // second preview behind the first one's consent screen.
+  async function installFromBrowse(source: PluginSourceDTO, plugin: GitHubPluginMetadata, releaseTag: string) {
+    preparingPluginId = plugin.id;
+    try {
+      await installFlow.fromSource(source, plugin, releaseTag);
+    } finally {
+      preparingPluginId = '';
+    }
   }
 
   async function load() {
@@ -173,7 +196,13 @@
 
   async function pickAndInstall(pick: () => Promise<string>) {
     const path = await pick();
-    if (path) await installFlow.fromPath(path);
+    if (!path) return;
+    preparingLocal = true;
+    try {
+      await installFlow.fromPath(path);
+    } finally {
+      preparingLocal = false;
+    }
   }
 
   async function addSource(url: string, trusted: boolean) {
@@ -187,6 +216,7 @@
       // source is new is the one to fetch - matching on the raw input would miss a repository
       // registered as https://github.com/o/r after the user typed "o/r".
       const added = sources.filter((s) => !before.has(s.id));
+      if (added.length) notify($t('plugins.sources.added', { name: added[0].displayName }));
       await Promise.all(added.map((s) => refreshSource(s, true)));
     } catch (e) {
       fail(e instanceof Error ? e.message : $t('plugins.sources.addFailed'));
@@ -217,12 +247,7 @@
     on:refreshAll={() => void Promise.all(sources.map((s) => refreshSource(s, true)))}
   />
 
-  {#if errorMessage}
-    <div class="screen-error">
-      {errorMessage}
-      <button class="ghost dismiss" on:click={() => (errorMessage = '')}>{$t('common.dismiss')}</button>
-    </div>
-  {/if}
+  <ScreenStatus bind:errorMessage bind:noticeMessage preparing={preparingLocal} />
 
   <div class="plugins-body">
     <nav class="rail">
@@ -265,13 +290,14 @@
           {selectedTags}
           {query}
           {busyPluginId}
+          {preparingPluginId}
           on:refreshSource={(e) => refreshSource(e.detail.source, true)}
           on:selectTag={(e) => (selectedTags = { ...selectedTags, [e.detail.pluginId]: e.detail.tag })}
           on:details={(e) => {
             detailsPlugin = e.detail.plugin;
             detailsSource = e.detail.source;
           }}
-          on:install={(e) => installFlow.fromSource(e.detail.source, e.detail.plugin, e.detail.releaseTag)}
+          on:install={(e) => installFromBrowse(e.detail.source, e.detail.plugin, e.detail.releaseTag)}
           on:goToSources={() => (section = 'sources')}
         />
       {:else if section === 'sources'}
@@ -298,6 +324,7 @@
   on:error={(e) => fail(e.detail.message)}
   on:installed={(e) => {
     plugins = e.detail.plugins;
+    if (e.detail.name) notify($t('plugins.install.done', { name: e.detail.name }));
     void Promise.all(sources.map((s) => refreshSource(s, true)));
   }}
 />
@@ -335,24 +362,6 @@
 </ConfirmDialog>
 
 <style>
-  .screen-error {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: 10px;
-    margin-bottom: 10px;
-    padding: 7px 10px;
-    border-radius: 5px;
-    background: rgba(197, 80, 80, 0.14);
-    color: var(--danger);
-    font-size: 11.5px;
-  }
-
-  .dismiss {
-    font-size: 11px;
-    padding: 2px 6px;
-  }
-
   /* Fills whatever the dialog's fixed height leaves after the toolbar, so switching sections never
      changes the size of the window. min-height: 0 is what lets the pane inside scroll instead of
      stretching this row past the dialog. */

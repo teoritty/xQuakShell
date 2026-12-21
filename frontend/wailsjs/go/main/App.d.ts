@@ -3,6 +3,22 @@
 import {wails} from '../models';
 import {json} from '../models';
 
+export function AICancelChat(arg1:string):Promise<void>;
+
+export function AIChatHistory(arg1:string):Promise<Array<wails.MessageDTO>>;
+
+export function AIChatHistoryList():Promise<Array<wails.AIChatSummaryDTO>>;
+
+export function AIGetPairing():Promise<wails.AIPairingDTO>;
+
+export function AIResolveConfirm(arg1:string,arg2:string,arg3:boolean):Promise<void>;
+
+export function AIRestoreChat(arg1:string,arg2:string):Promise<void>;
+
+export function AIRotatePairingToken():Promise<void>;
+
+export function AISendMessage(arg1:string,arg2:string,arg3:string,arg4:string):Promise<void>;
+
 export function AcceptTeamInvitation(arg1:string):Promise<void>;
 
 export function AckDetachedTabReturned(arg1:string):Promise<void>;
@@ -275,6 +291,8 @@ export function PreviewSyncPluginOffer(arg1:string):Promise<wails.GitHubPluginPr
 
 export function ProbeSyncServer(arg1:string):Promise<wails.SyncServerProbeDTO>;
 
+export function RefreshPings():Promise<void>;
+
 export function RejectSyncHeld(arg1:string,arg2:string):Promise<void>;
 
 export function RelayPluginViewMessage(arg1:string,arg2:json.RawMessage):Promise<void>;
@@ -339,6 +357,8 @@ export function RevokeSyncDevice(arg1:string,arg2:string):Promise<void>;
 
 export function RevokeSyncDeviceReplacingPassword(arg1:string,arg2:string,arg3:string):Promise<void>;
 
+export function SaveAISettings(arg1:wails.AISettingsDTO,arg2:string):Promise<void>;
+
 export function SaveConnection(arg1:wails.ConnectionDTO):Promise<wails.ConnectionDTO>;
 
 export function SaveFolder(arg1:wails.FolderDTO):Promise<wails.FolderDTO>;
@@ -364,6 +384,8 @@ export function SendLocalTerminalInput(arg1:string,arg2:string):Promise<void>;
 export function SendSurfaceInput(arg1:string,arg2:string):Promise<void>;
 
 export function SendTerminalInput(arg1:string,arg2:string,arg3:string):Promise<void>;
+
+export function SetAIKey(arg1:string):Promise<void>;
 
 export function SetDiscoveryObserved(arg1:string,arg2:Array<string>):Promise<void>;
 
