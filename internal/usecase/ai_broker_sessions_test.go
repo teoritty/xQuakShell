@@ -431,7 +431,16 @@ func TestDownloadLandsInTheStagingDirectoryOfItsSession(t *testing.T) {
 	if err != nil {
 		t.Fatalf("download: %v", err)
 	}
-	wantDir := filepath.Join(h.dataDir, aiStagingDirName, "s-1")
+	// The expected directory is resolved the way stagingDirFor resolves it, because that is the path
+	// the containment check measured: checkLocalRoot returns what EvalSymlinks saw, and a temp dir
+	// spelled by the OS - the GitHub Windows runner spells it with the 8.3 name, RUNNER~1 - comes
+	// back expanded. The claim under test is which directory, not which spelling, so both sides of
+	// the comparison reach the same normalisation from whatever spelling the OS chose.
+	resolvedDataDir, err := filepath.EvalSymlinks(h.dataDir)
+	if err != nil {
+		t.Fatalf("resolve harness data dir: %v", err)
+	}
+	wantDir := filepath.Join(resolvedDataDir, aiStagingDirName, "s-1")
 	if len(h.staging.dirs) != 1 || h.staging.dirs[0] != wantDir {
 		t.Errorf("staging directories created = %v, want exactly %q", h.staging.dirs, wantDir)
 	}
