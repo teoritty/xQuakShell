@@ -91,6 +91,13 @@ assert(
   /<AIHomeDock/.test(app) && /\{#if \$aiHomeOpen\}/.test(homeDock) && !/aiHomeOpen\.set\([^)]*\$sessions/.test(homeDock),
   'the open home dock survives the first connection - nothing in the layout closes it when a session appears'
 );
+// The dock is a column in the same content row whose other edges - the connection sidebar, a
+// session's file column - all resize by dragging. A fixed-width pane beside them reads as a broken
+// layout, and the handle's absence is invisible until someone tries to drag it.
+assert(
+  /on:mousedown=\{startResize\}/.test(homeDock) && /role="separator"/.test(homeDock),
+  'the home dock carries a drag resizer with the separator role every other column edge has'
+);
 
 const tileGroup = stripComments(readFileSync(join(SRC, 'lib', 'tiles', 'TileGroup.svelte'), 'utf8'));
 assert(/showAIToggle/.test(tileGroup), 'the tile header offers an AI button');
@@ -123,6 +130,14 @@ assert(
     (sessionView.match(/\{@render aiColumn\(\)\}/g) || []).length === 2 &&
     /class="embed-area" style="flex: \{aiOpen \? splitRatio : 100\}"[\s\S]{0,120}\{@render aiColumn\(\)\}/.test(sessionView),
   'the chat column is one snippet shared by the terminal and the embed body, and the embed body shrinks for it'
+);
+// The terminal branch has to yield to the AI column by the very ratio the drag sets. With the
+// terminal pinned to flex:100 while the files column is hidden, the two grows no longer spell the
+// dragged split: the panel follows the cursor at a fraction of its speed and cannot widen past
+// about 40% of the row.
+assert(
+  /class="terminal-area" style="flex: \{\(filesVisible \|\| aiOpen\) \? splitRatio : 100\}"/.test(sessionView),
+  'the terminal column yields to either right-hand column, so the AI split keeps 1:1 with the handle'
 );
 
 // The in-field control. Send/stop must sit inside the same box as the textarea: a button parked

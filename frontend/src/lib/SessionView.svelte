@@ -203,7 +203,10 @@
     </div>
   {:else if session.state === 'ready'}
     <div class="session-content" class:no-select={isDragging || fileDragging} class:terminal-only={!filesVisible}>
-      <div class="terminal-area" style="flex: {filesVisible ? splitRatio : 100}">
+      <!-- Yielding by splitRatio has to cover the AI column too: with the files column hidden, a
+           flex:100 here no longer spells the ratio the drag sets - the AI panel would trail the
+           handle instead of following it. -->
+      <div class="terminal-area" style="flex: {(filesVisible || aiOpen) ? splitRatio : 100}">
         {#key session.sessionId}
           <Terminal io={sessionIO} {active} />
         {/key}

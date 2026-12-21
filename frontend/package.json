@@ -62,7 +62,7 @@
     "test:api-peertrust": "tsx src/api/peerTrust.test.ts",
     "test:passphrase-prompt": "tsx src/events/passphrasePrompt.test.ts",
     "test:agent-confirm": "tsx src/events/agentConfirm.test.ts",
-    "test:ai-chat": "tsx src/lib/ai/chatState.test.ts && tsx src/lib/ai/chatDates.test.ts && tsx src/lib/ai/stoplist.test.ts && tsx src/lib/ai/aiPanelMarkup.test.ts",
+    "test:ai-chat": "tsx src/lib/ai/chatState.test.ts && tsx src/lib/ai/chatDates.test.ts && tsx src/lib/ai/stoplist.test.ts && tsx src/lib/ai/aiHomeWidth.test.ts && tsx src/lib/ai/aiPanelMarkup.test.ts",
     "test:api-ai": "tsx src/api/ai.test.ts",
     "test:events-ai": "tsx src/events/aiEvents.test.ts",
     "test:actions-ai": "tsx src/actions/aiActions.test.ts",
