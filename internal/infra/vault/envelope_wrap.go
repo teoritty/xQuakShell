@@ -32,6 +32,10 @@ type vaultKey interface {
 // stanza sitting in the file header, which makes every vault file already in the wild harvestable
 // now. age's hybrid recipient is an ordinary age v1 recipient type, so only the key changed;
 // envelope version 2 exists to make that change visible to a build that cannot open the result.
+//
+// This is the change 493c42a deferred on main: the migration to the hybrid key arrives here as
+// its own ADR-017 move - envelope version 2, backup before rewrite, X25519 kept for reading
+// unconverted vaults - rather than inside a dependency bump.
 func newVaultKey() (vaultKey, error) {
 	key, err := age.GenerateHybridIdentity()
 	if err != nil {

@@ -42,6 +42,9 @@ type v1Wrap struct {
 func writeEnvelopeV1Vault(t *testing.T, dir, password, recoveryKey string, version int) string {
 	t.Helper()
 
+	//lint:ignore SA1019 the fixture's whole job is to mint what the deprecated constructor minted:
+	// envelope-1 vaults are by definition X25519-keyed, and a migration test that refuses to build
+	// the old format cannot test leaving it.
 	key, err := age.GenerateX25519Identity()
 	if err != nil {
 		t.Fatalf("mint v1 vault key: %v", err)
