@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"sync"
 	"time"
 
@@ -153,7 +154,7 @@ func (s *AIChatService) Cancel(chatID string) {
 
 func (s *AIChatService) runLoop(ctx context.Context, chatID string, o domain.AIOrigin, creds domain.AICreds, client domain.AIClient) error {
 	for turn := 0; turn < aiMaxTurns; turn++ {
-		res, err := s.askModel(ctx, creds, client, chatID)
+		res, err := s.askModelWithRetry(ctx, creds, client, chatID)
 		if err != nil {
 			if ctx.Err() != nil {
 				// The user pressed stop: the door that called Cancel already knows, and an
@@ -186,6 +187,48 @@ func (s *AIChatService) askModel(ctx context.Context, creds domain.AICreds, clie
 		Messages: s.promptFor(chatID),
 		Tools:    AIToolDefs(),
 	})
+}
+
+// aiTurnRetryDelays bounds how often, and after which waits, the loop re-asks one provider call
+// that failed outright - a dial failure, a 429, a stream reset mid-answer. Real tasks chain many
+// calls, and a single blip used to end the whole send: the transport does not retry by design and
+// the loop did not either, so the user re-prompted and paid for the whole transcript again. The
+// table is short because every attempt is a billed round-trip, and test code shortens the waits
+// because sitting out the real ones would only be testing the clock.
+var aiTurnRetryDelays = []time.Duration{time.Second, 3 * time.Second}
+
+// askModelWithRetry keeps a send alive across a transient provider failure. Re-asking is safe at
+// this point in the loop: nothing has been appended to the history before the call returns, so the
+// retry replays the identical request - no orphan asking turn, no tool run repeated.
+func (s *AIChatService) askModelWithRetry(ctx context.Context, creds domain.AICreds, client domain.AIClient, chatID string) (domain.AITurnResult, error) {
+	for attempt := 0; ; attempt++ {
+		res, err := s.askModel(ctx, creds, client, chatID)
+		if err == nil {
+			return res, nil
+		}
+		// A cancelled send is not a failure to recover from: the user pressed stop, and re-asking
+		// the provider afterwards is a billed request against a send already abandoned.
+		if ctx.Err() != nil || attempt >= len(aiTurnRetryDelays) {
+			return domain.AITurnResult{}, err
+		}
+		slog.Warn("AI provider turn failed; retrying", "chatId", chatID, "attempt", attempt+1, "err", err)
+		if waitErr := waitOrCancel(ctx, aiTurnRetryDelays[attempt]); waitErr != nil {
+			return domain.AITurnResult{}, waitErr
+		}
+	}
+}
+
+// waitOrCancel sleeps between provider retries without ignoring cancellation: the stop button has
+// to reach the backoff itself, not only the call that follows it.
+func waitOrCancel(ctx context.Context, delay time.Duration) error {
+	timer := time.NewTimer(delay)
+	defer timer.Stop()
+	select {
+	case <-ctx.Done():
+		return ctx.Err()
+	case <-timer.C:
+		return nil
+	}
 }
 
 func (s *AIChatService) runCalls(ctx context.Context, chatID string, o domain.AIOrigin, calls []domain.AIToolCall) error {

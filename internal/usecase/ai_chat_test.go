@@ -20,6 +20,7 @@ type aiChatSpyClient struct {
 	mu      sync.Mutex
 	reqs    []domain.AITurnRequest
 	answers []domain.AITurnResult
+	errs    []error
 	hook    func(turn int)
 }
 
@@ -33,6 +34,9 @@ func (c *aiChatSpyClient) Turn(ctx context.Context, req domain.AITurnRequest) (d
 	}
 	if c.hook != nil {
 		c.hook(turn)
+	}
+	if turn < len(c.errs) && c.errs[turn] != nil {
+		return domain.AITurnResult{}, c.errs[turn]
 	}
 	if turn < len(c.answers) {
 		return c.answers[turn], nil
@@ -609,5 +613,97 @@ func TestToolDefsReuseTheBrokerToolNamesAndCarryValidSchemas(t *testing.T) {
 		if !seen {
 			t.Errorf("tool %q is not advertised to the model; the broker implements it", name)
 		}
+	}
+}
+
+// restoreAIChatRetryDelays shortens the provider-retry backoff so retry tests do not sit out the
+// production waits, and puts the real table back when the test ends.
+func restoreAIChatRetryDelays(t *testing.T) {
+	t.Helper()
+	previous := aiTurnRetryDelays
+	aiTurnRetryDelays = []time.Duration{time.Millisecond, time.Millisecond}
+	t.Cleanup(func() { aiTurnRetryDelays = previous })
+}
+
+// A real task chains many provider calls, and one blip - a dial failure, a 429, a stream reset -
+// used to end the whole send: neither the transport nor the loop retried, so the user re-prompted
+// and paid for the whole transcript again. The loop now re-asks the failed call, and because
+// nothing was appended to the history before the call returned, the retry replays the identical
+// request instead of orphaning an asking turn.
+func TestTransientProviderFailureIsRetriedInsideTheSend(t *testing.T) {
+	restoreAIChatRetryDelays(t)
+	h := newAIChatHarness(enabledChatSettings())
+	h.client.errs = []error{errors.New("dial tcp: connection reset by peer")}
+	h.client.answers = []domain.AITurnResult{
+		{Text: "never served: the first attempt failed"},
+		{Text: "recovered without the user seeing a failure"},
+	}
+
+	if err := h.svc.Send(context.Background(), "c1", chatOrigin(), "check the log"); err != nil {
+		t.Fatalf("Send: %v; one transient provider error must be retried inside the send, not end it", err)
+	}
+	if got := h.client.turnCount(); got != 2 {
+		t.Errorf("provider turns = %d, want 2 (the failed attempt plus one retry)", got)
+	}
+	kinds := strings.Join(h.events.kinds(), ",")
+	if strings.Contains(kinds, domain.AIEventError) {
+		t.Errorf("event kinds %v include an error event; a retry that recovered is not a failed send", kinds)
+	}
+}
+
+// Retries are bounded: a dead endpoint or a wrong key fails every attempt, and an open-ended retry
+// loop would burn the user's quota and hang the chat tab forever. The bound is one ask plus the
+// delay table.
+func TestProviderFailureStopsRetryingAtItsBound(t *testing.T) {
+	restoreAIChatRetryDelays(t)
+	h := newAIChatHarness(enabledChatSettings())
+	for i := 0; i < 1+len(aiTurnRetryDelays); i++ {
+		h.client.errs = append(h.client.errs, errors.New("AI provider rejected the request: HTTP 500"))
+	}
+
+	err := h.svc.Send(context.Background(), "c1", chatOrigin(), "hello")
+	if err == nil {
+		t.Fatal("Send returned nil; an endpoint that fails every attempt must end the send with an error")
+	}
+	if got, want := h.client.turnCount(), 1+len(aiTurnRetryDelays); got != want {
+		t.Errorf("provider turns = %d, want the bound %d; retries past it are a billed loop", got, want)
+	}
+	last, ok := h.events.last()
+	if !ok || last.Kind != domain.AIEventError {
+		t.Errorf("last event = %+v, want an error event so the chat door says the provider failed", last)
+	}
+}
+
+// A cancelled send is not a failure to recover from: the user pressed stop, and re-asking the
+// provider after that is a billed request against a send the user already abandoned.
+func TestCancelledSendDoesNotRetryAFailedTurn(t *testing.T) {
+	restoreAIChatRetryDelays(t)
+	h := newAIChatHarness(enabledChatSettings())
+	ctx, cancel := context.WithCancel(context.Background())
+	t.Cleanup(cancel)
+	h.client.hook = func(turn int) {
+		if turn == 0 {
+			cancel()
+		}
+	}
+	h.client.errs = []error{context.Canceled}
+
+	err := h.svc.Send(ctx, "c1", chatOrigin(), "hello")
+	if !errors.Is(err, context.Canceled) {
+		t.Errorf("Send error = %v, want context.Canceled", err)
+	}
+	if got := h.client.turnCount(); got != 1 {
+		t.Errorf("provider turns = %d, want 1; a cancelled send must not re-ask the provider", got)
+	}
+}
+
+// The prompt's failure rules were all prohibitions - never retry a refusal, do not retry a
+// non-SSH channel - and nothing said an ordinary failed command is recoverable, so one exit
+// code 1 ended real tasks. The recovery contract is an invariant of the shipped prompt, and
+// this pins it so a rewording cannot quietly drop it.
+func TestSystemPromptTellsTheModelToRecoverFromFailedCommands(t *testing.T) {
+	lower := strings.ToLower(aiSystemPrompt)
+	if !strings.Contains(lower, "non-zero") || !strings.Contains(lower, "retry") {
+		t.Errorf("system prompt %q lacks the failure-recovery contract: the model must be told to read a failed command's output and try again", aiSystemPrompt)
 	}
 }

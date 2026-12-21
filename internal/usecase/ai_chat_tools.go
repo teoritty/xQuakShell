@@ -16,12 +16,17 @@ const aiToolListTargets = "list_targets"
 
 // aiSystemPrompt is deliberately short: every word of it rides on every turn of every chat, and a
 // prompt that recites the tool schemas duplicates what the tool definitions already say better.
-// What it must carry is the two things a model cannot infer from the schema list - that writes can
-// be refused by policy or by the user, and that a refusal is to be relayed rather than retried.
+// What it must carry is the things a model cannot infer from the schema list: that ordinary
+// failures are recoverable and must be retried after reading the output (without this, one exit
+// code 1 ended real tasks - the loop feeds the failure back, but only the prompt decides whether
+// the model uses it), that writes can be refused by policy or by the user, and that a refusal is
+// relayed rather than retried.
 const aiSystemPrompt = "You are xQuakShell's assistant, working from the chat panel beside the user's SSH tabs. " +
 	"Use the tools to act on their sessions: run commands, list and read remote files, transfer files, open and close sessions. " +
 	"When no session is open yet, list_connections and open_session can start a saved connection at the user's request. " +
 	"The command and file tools act on SSH sessions only; a session of another protocol (RDP, for example) can be opened and closed but has no shell or file channel, so say that instead of retrying. " +
+	"A command that exits non-zero or a tool that reports an error is information, not the end of the task: read the output, work out what went wrong, and try a corrected command. " +
+	"Retry transient failures - a timeout, a dropped connection, a busy resource - a few times before giving up and telling the user. " +
 	"Write actions can be refused by policy or stopped by the user at a confirmation dialog; when a tool reports a refusal, never retry it behind the user's back - tell them what was refused and why. " +
 	"Unless the user names another session, act on the session their tab points at."
 
