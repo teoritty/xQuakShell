@@ -447,6 +447,39 @@ func TestCancelMidTurnEndsTheSendWithTheCancellation(t *testing.T) {
 	}
 }
 
+// A stop that ends the loop must also end the event stream. The panel renders the stream and clears
+// its busy flag only on done or error (frontend/src/lib/ai/chatState.ts), and the cancelled paths
+// of the loop deliberately emit neither - so with no terminal event every window showing this chat
+// stays shut to the next message after a Stop press until the whole app restarts.
+func TestCancelMidTurnEndsTheEventStreamWithDone(t *testing.T) {
+	vault := newAITestVault(enabledChatSettings())
+	vault.data.AIKey = []byte("sk-test")
+	settings := NewSettingsService(vault, nil, nil)
+	broker := NewAIBroker(AIBrokerConfig{Settings: settings, Sessions: newAISpySessions()})
+	blocker := &aiBlockingChatClient{entered: make(chan struct{})}
+	sink := &aiChatEventSink{}
+	svc := NewAIChatService(AIChatServiceConfig{
+		Broker:    broker,
+		Settings:  settings,
+		NewClient: func(string) (domain.AIClient, error) { return blocker, nil },
+		Emit:      sink.emit,
+	})
+
+	sendErr := make(chan error, 1)
+	go func() { sendErr <- svc.Send(context.Background(), "c1", chatOrigin(), "hello") }()
+
+	<-blocker.entered
+	svc.Cancel("c1")
+	if err := <-sendErr; !errors.Is(err, context.Canceled) {
+		t.Fatalf("Send returned %v, want context.Canceled", err)
+	}
+
+	kinds := sink.kinds()
+	if len(kinds) == 0 || kinds[len(kinds)-1] != domain.AIEventDone {
+		t.Errorf("event stream after Cancel = %v, want it to end with %q; the panel clears its busy flag only on a terminal event", kinds, domain.AIEventDone)
+	}
+}
+
 // Two chat doors on the same service must not read each other's transcripts: a chat bound to one
 // context window showing another's messages is the IDOR the per-door scoping exists to stop, and
 // the returned history must be a copy so a renderer cannot append into the loop's own slice.

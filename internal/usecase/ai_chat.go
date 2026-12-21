@@ -119,6 +119,13 @@ func (s *AIChatService) Send(ctx context.Context, chatID string, o domain.AIOrig
 	s.appendHistory(chatID, domain.AIMessage{Role: "user", Content: userText})
 	s.emitEvent(chatID, domain.AIEventStart, "", userText, nil)
 	err = s.runLoop(runCtx, chatID, o, creds, client)
+	if errors.Is(err, context.Canceled) {
+		// The panel clears its busy flag only on a done or error event, and the loop's cancelled
+		// paths deliberately emit neither - so without a terminal event here every window showing
+		// this chat stays shut to the next message after a Stop press until the app restarts.
+		// done adds nothing to the transcript and is a no-op for a panel that never saw the turn.
+		s.emitEvent(chatID, domain.AIEventDone, "", "", nil)
+	}
 	s.persistChat(chatID, o)
 	return err
 }
