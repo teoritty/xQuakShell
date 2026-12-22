@@ -180,12 +180,15 @@ export function historyToRows(messages: AIHistoryMessage[]): AIRow[] {
       continue;
     }
     if (m.role === 'assistant') {
+      // The prose of an asking turn comes before its calls, matching the live stream: the loop
+      // emits the commentary as an answer event and only then the tool rows. Restoring it after
+      // the tools would read as a summary of work already done, not the plan that preceded it.
+      if (m.content) rows.push(row(rows.length + 1, 'answer', '', m.content, ''));
       for (const call of m.toolCalls ?? []) {
         const callRow = row(rows.length + 1, 'tool', call.name, call.argsJson ?? '', 'running');
         rows.push(callRow);
         openCalls.push(callRow);
       }
-      if (m.content) rows.push(row(rows.length + 1, 'answer', '', m.content, ''));
       continue;
     }
     if (m.role === 'tool') {

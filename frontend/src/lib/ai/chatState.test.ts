@@ -208,6 +208,21 @@ const twoCalls = historyToRows([
 assert.equal(twoCalls[0].detail, 'first result', 'the first result fills the first call, not the last');
 assert.equal(twoCalls[1].detail, 'second result', 'and the second fills the second');
 
+// An asking turn that carried narration restores as prose-then-tool, the order the live stream
+// built: the commentary introduces a command ("I will check the containers"), and restoring it
+// after the tool row would read as a summary of work already done.
+const narrated = historyToRows([
+  { role: 'assistant', content: 'I will check the active containers', toolCalls: [{ id: 'id_n', name: 'exec', argsJson: '{"command":"docker ps"}' }] },
+  { role: 'tool', content: '{"exitCode":0,"output":"web  Up"}', toolCallId: 'id_n', toolName: 'exec' },
+]);
+assert.deepEqual(
+  narrated.map((r) => r.kind),
+  ['answer', 'tool'],
+  'restored narration comes before the tool row it introduces'
+);
+assert.equal(narrated[0].detail, 'I will check the active containers', 'the commentary is the answer row');
+assert.equal(fullToolOutput([{ role: 'tool', content: '{"exitCode":0,"output":"web  Up"}', toolName: 'exec' }], narrated, narrated[1].seq), '{"exitCode":0,"output":"web  Up"}', 'the answer row does not shift the tool pairing');
+
 // A declined result keeps its refusal colour, and a failed one its failure - classifyToolResult
 // runs over saved text exactly as over event text.
 const declined = historyToRows([

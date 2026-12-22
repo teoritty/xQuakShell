@@ -153,8 +153,19 @@ func (s *AIChatService) Cancel(chatID string) {
 }
 
 func (s *AIChatService) runLoop(ctx context.Context, chatID string, o domain.AIOrigin, creds domain.AICreds, client domain.AIClient) error {
+	nudges := 0
+	var lastFailures []string
 	for turn := 0; turn < aiMaxTurns; turn++ {
-		res, err := s.askModelWithRetry(ctx, creds, client, chatID)
+		// A failing batch rides into the next request as an explicit instruction (see
+		// ai_chat_recovery.go): the transcript already carries the failure, but only the model
+		// decides whether it recovers, and in practice it often answered one exit code 1 with a
+		// resignation. The nudge asks the question the model would otherwise skip.
+		nudge := ""
+		if lastFailures != nil && nudges < aiMaxRecoveryNudges {
+			nudge = aiRecoveryNudge(lastFailures)
+			nudges++
+		}
+		res, err := s.askModelWithRetry(ctx, creds, client, chatID, nudge)
 		if err != nil {
 			if ctx.Err() != nil {
 				// The user pressed stop: the door that called Cancel already knows, and an
@@ -167,24 +178,40 @@ func (s *AIChatService) runLoop(ctx context.Context, chatID string, o domain.AIO
 		if len(res.Calls) == 0 {
 			return s.finishAnswer(chatID, res.Text)
 		}
+		// The prose beside a tool call is the agent's running commentary - what it is about to
+		// check, and after a failure what went wrong and what it will try instead. The asking
+		// turn stores it either way; without this event the panel shows bare tool rows and the
+		// user cannot tell which step the run is on.
+		if res.Text != "" {
+			s.emitEvent(chatID, domain.AIEventAnswer, "", res.Text, nil)
+		}
 		// The asking turn is stored with its calls, not flattened to its prose: the next request
 		// replays this history, and a tool result whose asking turn is missing is an orphan the
 		// provider rejects - which would kill the chat on its second step.
 		s.appendHistory(chatID, domain.AIMessage{Role: "assistant", Content: res.Text, ToolCalls: res.Calls})
-		if err := s.runCalls(ctx, chatID, o, res.Calls); err != nil {
+		failures, err := s.runCalls(ctx, chatID, o, res.Calls)
+		if err != nil {
 			return err
 		}
+		lastFailures = failures
 	}
 	s.emitEvent(chatID, domain.AIEventError, "", "turn limit reached", nil)
 	return fmt.Errorf("%w (%d turns): refusing to keep looping for one message", errAITurnLimit, aiMaxTurns)
 }
 
-func (s *AIChatService) askModel(ctx context.Context, creds domain.AICreds, client domain.AIClient, chatID string) (domain.AITurnResult, error) {
+// askModel sends one turn. The nudge, when non-empty, is appended to this request only and never
+// to the transcript - a recovery instruction is plumbing, not conversation - so a provider replay
+// of the chat on the next turn does not accumulate instructions the model already answered.
+func (s *AIChatService) askModel(ctx context.Context, creds domain.AICreds, client domain.AIClient, chatID string, nudge string) (domain.AITurnResult, error) {
 	turnCtx, cancel := context.WithTimeout(ctx, aiTurnTimeout)
 	defer cancel()
+	messages := s.promptFor(chatID)
+	if nudge != "" {
+		messages = append(messages, domain.AIMessage{Role: "user", Content: nudge})
+	}
 	return client.Turn(turnCtx, domain.AITurnRequest{
 		Creds:    creds,
-		Messages: s.promptFor(chatID),
+		Messages: messages,
 		Tools:    AIToolDefs(),
 	})
 }
@@ -200,9 +227,9 @@ var aiTurnRetryDelays = []time.Duration{time.Second, 3 * time.Second}
 // askModelWithRetry keeps a send alive across a transient provider failure. Re-asking is safe at
 // this point in the loop: nothing has been appended to the history before the call returns, so the
 // retry replays the identical request - no orphan asking turn, no tool run repeated.
-func (s *AIChatService) askModelWithRetry(ctx context.Context, creds domain.AICreds, client domain.AIClient, chatID string) (domain.AITurnResult, error) {
+func (s *AIChatService) askModelWithRetry(ctx context.Context, creds domain.AICreds, client domain.AIClient, chatID string, nudge string) (domain.AITurnResult, error) {
 	for attempt := 0; ; attempt++ {
-		res, err := s.askModel(ctx, creds, client, chatID)
+		res, err := s.askModel(ctx, creds, client, chatID, nudge)
 		if err == nil {
 			return res, nil
 		}
@@ -231,7 +258,12 @@ func waitOrCancel(ctx context.Context, delay time.Duration) error {
 	}
 }
 
-func (s *AIChatService) runCalls(ctx context.Context, chatID string, o domain.AIOrigin, calls []domain.AIToolCall) error {
+// runCalls runs one batch in the order the model asked for and returns the failures it produced
+// ("" summaries excluded) so the loop can decide whether the next request needs the recovery
+// nudge. A refusal is not a failure: aiToolFailure excludes the user's refusals, and the batch
+// result is for the nudge decision only - the tool results themselves go to the history either way.
+func (s *AIChatService) runCalls(ctx context.Context, chatID string, o domain.AIOrigin, calls []domain.AIToolCall) ([]string, error) {
+	var failures []string
 	for i, call := range calls {
 		// A cancel that lands while a previous tool is running must stop the rest of the batch:
 		// the user stopped the message, not just the model call. But the stopped batch still has
@@ -240,17 +272,20 @@ func (s *AIChatService) runCalls(ctx context.Context, chatID string, o domain.AI
 		// skipped calls would break every later message of this chat with a provider 400.
 		if ctx.Err() != nil {
 			s.fillCancelledCalls(chatID, calls[i:])
-			return ctx.Err()
+			return nil, ctx.Err()
 		}
 		s.emitEvent(chatID, domain.AIEventToolStart, call.Name, call.ArgsJSON, nil)
 		result := s.runTool(ctx, o, call)
+		if f := aiToolFailure(call, result); f != "" {
+			failures = append(failures, f)
+		}
 		// ToolCallID is not decoration: replaying these results later without the id gets the
 		// whole conversation rejected, so the loop binds it now instead of letting a later
 		// caller reconstruct it from position - position is exactly what two-call turns break.
 		s.appendHistory(chatID, domain.AIMessage{Role: "tool", Content: result, ToolCallID: call.ID, ToolName: call.Name})
 		s.emitEvent(chatID, domain.AIEventToolDone, call.Name, aiEventDetail(result), nil)
 	}
-	return nil
+	return failures, nil
 }
 
 // fillCancelledCalls answers the calls a cancelled batch will never run, one result per call id.

@@ -616,6 +616,153 @@ func TestToolDefsReuseTheBrokerToolNamesAndCarryValidSchemas(t *testing.T) {
 	}
 }
 
+// recoveryNudgeIn returns the recovery instruction a recorded request carries, or "" when it
+// carries none. The prefix is the contract between aiRecoveryNudge and the loop: an instruction
+// that stops with those words stops nudging the model without anything failing loudly.
+func recoveryNudgeIn(req domain.AITurnRequest) string {
+	for _, m := range req.Messages {
+		if m.Role == "user" && strings.HasPrefix(m.Content, "The previous tool calls failed:") {
+			return m.Content
+		}
+	}
+	return ""
+}
+
+// A model narrating beside its tool calls is telling the user what it is about to check. The
+// panel can only show that if the loop streams it: storing the prose in the asking turn without
+// an event left the user watching bare tool rows, unable to tell a diagnosed failure from a
+// mistake. The narration event has to land before the tool row it introduces.
+func TestSendStreamsModelNarrationBeforeItsToolCall(t *testing.T) {
+	h := newAIChatHarness(enabledChatSettings())
+	h.sessions.execResult = domain.AIExecResult{Output: "web  Up\n", ExitCode: 0}
+	h.client.answers = []domain.AITurnResult{
+		{Text: "I will check the active containers", Calls: []domain.AIToolCall{{ID: "id_n", Name: aiToolExec, ArgsJSON: `{"command":"docker ps"}`}}},
+		{Text: "the containers are up"},
+	}
+
+	if err := h.svc.Send(context.Background(), "c1", chatOrigin(), "check the containers"); err != nil {
+		t.Fatalf("Send: %v", err)
+	}
+	wantKinds := []string{domain.AIEventStart, domain.AIEventAnswer, domain.AIEventToolStart, domain.AIEventToolDone, domain.AIEventAnswer, domain.AIEventDone}
+	if got := strings.Join(h.events.kinds(), ","); got != strings.Join(wantKinds, ",") {
+		t.Errorf("event kinds = %v, want the narration answer before the tool rows", got)
+	}
+	if d := h.events.events[1].Detail; d != "I will check the active containers" {
+		t.Errorf("first answer event = %q, want the model's narration verbatim", d)
+	}
+}
+
+// One failed command used to be answerable by a resignation: the loop fed the failure back, but
+// nothing demanded the model work with it. After a failing batch the next request carries an
+// explicit recovery instruction naming the failure, so the give-up the user complained about has
+// to be answered by a corrected attempt or by an explanation that names what failed.
+func TestFailingCommandPutsARecoveryInstructionOnTheNextRequest(t *testing.T) {
+	h := newAIChatHarness(enabledChatSettings()) // the harness exec exits 3 - a failed command
+	h.client.answers = []domain.AITurnResult{
+		{Calls: []domain.AIToolCall{{ID: "id_f", Name: aiToolExec, ArgsJSON: `{"command":"docker logs x"}`}}},
+		{Text: "that container does not exist, checking the running ones first", Calls: []domain.AIToolCall{{ID: "id_f2", Name: aiToolExec, ArgsJSON: `{"command":"docker ps"}`}}},
+		{Text: "the log came from web"},
+	}
+
+	if err := h.svc.Send(context.Background(), "c1", chatOrigin(), "read the container log"); err != nil {
+		t.Fatalf("Send: %v", err)
+	}
+	if recoveryNudgeIn(h.client.request(0)) != "" {
+		t.Errorf("the first request carries a recovery instruction; nothing has failed yet")
+	}
+	nudge := recoveryNudgeIn(h.client.request(1))
+	if !strings.Contains(nudge, "exited 3") || !strings.Contains(nudge, aiToolExec) {
+		t.Errorf("second request nudge = %q; want it to name the failed tool and its exit code", nudge)
+	}
+	// The recovery instruction is plumbing, not conversation: a restored transcript must hold
+	// only what the user, the model and the tools said.
+	for _, m := range h.svc.History("c1") {
+		if strings.Contains(m.Content, "The previous tool calls failed") {
+			t.Errorf("history carries the recovery instruction as %+v; the panel would show it as the user's own words", m)
+		}
+	}
+	// The model's post-failure commentary reaches the panel between the two tool rows.
+	wantKinds := []string{domain.AIEventStart, domain.AIEventToolStart, domain.AIEventToolDone, domain.AIEventAnswer, domain.AIEventToolStart, domain.AIEventToolDone, domain.AIEventAnswer, domain.AIEventDone}
+	if got := strings.Join(h.events.kinds(), ","); got != strings.Join(wantKinds, ",") {
+		t.Errorf("event kinds = %v, want the failure commentary between the tool rows", got)
+	}
+}
+
+// Recovery is bounded: an endpoint or a task where every command fails must not be prodded
+// forever, and past the cap the model's final sentence is served rather than retried.
+func TestRecoveryNudgesAreBoundedPerSend(t *testing.T) {
+	h := newAIChatHarness(enabledChatSettings())
+	h.client.answers = []domain.AITurnResult{
+		{Calls: []domain.AIToolCall{{ID: "id_1", Name: aiToolExec, ArgsJSON: `{"command":"one"}`}}},
+		{Calls: []domain.AIToolCall{{ID: "id_2", Name: aiToolExec, ArgsJSON: `{"command":"two"}`}}},
+		{Calls: []domain.AIToolCall{{ID: "id_3", Name: aiToolExec, ArgsJSON: `{"command":"three"}`}}},
+		{Text: "I could not make this command work: it exits 3 every time"},
+	}
+
+	if err := h.svc.Send(context.Background(), "c1", chatOrigin(), "make it work"); err != nil {
+		t.Fatalf("Send: %v", err)
+	}
+	if recoveryNudgeIn(h.client.request(1)) == "" || recoveryNudgeIn(h.client.request(2)) == "" {
+		t.Errorf("requests after the first two failing batches carry no nudge; the first %d failures must each ask once", aiMaxRecoveryNudges)
+	}
+	if recoveryNudgeIn(h.client.request(3)) != "" {
+		t.Errorf("request past the nudge bound still carries one; %d ignored instructions are the stop", aiMaxRecoveryNudges)
+	}
+	// The stream ends answer + done: the bounded give-up is served as prose, not as an error.
+	kinds := h.events.kinds()
+	if len(kinds) < 2 || kinds[len(kinds)-2] != domain.AIEventAnswer || kinds[len(kinds)-1] != domain.AIEventDone {
+		t.Fatalf("event tail = %v, want answer then done; a bounded recovery stop is prose, not a failed send", kinds)
+	}
+	if d := h.events.events[len(kinds)-2].Detail; !strings.Contains(d, "could not make this command work") {
+		t.Errorf("final answer = %q, want the model's bounded give-up served verbatim", d)
+	}
+}
+
+// aiToolFailure is the whole failure taxonomy: exit code without an error field is the exec
+// tool's shape (a failing command whose output the model must read, not hide), the two user
+// refusals are the user's decision and must never trigger a retry instruction, and a policy
+// refusal is a fixable failure - a corrected path or switch is what recovery is for.
+func TestAiToolFailureNamesRecoverableFailuresOnly(t *testing.T) {
+	execCall := domain.AIToolCall{ID: "1", Name: aiToolExec}
+	uploadCall := domain.AIToolCall{ID: "2", Name: aiToolUpload}
+
+	if got := aiToolFailure(execCall, `{"exitCode":1,"output":"Error: No such container: x"}`); !strings.Contains(got, "exited 1") || !strings.Contains(got, "No such container") {
+		t.Errorf("a non-zero exit classified as %q; want the exit code and output quoted for the recovery nudge", got)
+	}
+	if got := aiToolFailure(execCall, `{"exitCode":0,"output":"web  Up"}`); got != "" {
+		t.Errorf("a successful command classified as %q; only a non-zero exit is a failure", got)
+	}
+	if got := aiToolFailure(uploadCall, `{"error":"`+domain.ErrAIConfirmDenied.Error()+`"}`); got != "" {
+		t.Errorf("a user refusal classified as %q; a refusal is the user's decision, never a failure to recover from", got)
+	}
+	if got := aiToolFailure(uploadCall, `{"error":"`+domain.ErrAIConfirmTimeout.Error()+`"}`); got != "" {
+		t.Errorf("a confirmation timeout classified as %q; nobody was there is not a failure to retry", got)
+	}
+	if got := aiToolFailure(uploadCall, `{"error":"path is outside the directory"}`); !strings.Contains(got, "outside the directory") {
+		t.Errorf("a policy refusal classified as %q; a corrected call can fix it, so it must reach the nudge", got)
+	}
+	if got := aiToolFailure(execCall, `not json at all`); got != "" {
+		t.Errorf("a non-JSON result classified as %q; an unparseable result is not a named failure", got)
+	}
+
+	// The excerpt flattens multiline output to one bullet: the nudge lists failures by line, and
+	// a raw command output would tear the list apart.
+	long := aiRecoveryExcerpt("line one\nline two\n" + strings.Repeat("x", 400))
+	if strings.Contains(long, "\n") || len([]rune(long)) > aiRecoveryExcerptLimit+1 {
+		t.Errorf("excerpt = %q, want one flattened line bounded by the excerpt limit", long)
+	}
+}
+
+// The commentary rule is what turns bare tool rows into a narrated run; the loop streams whatever
+// prose arrives beside a call, but a model left without the rule answers with calls only. Pinning
+// the sentence keeps a rewording from quietly dropping the feature.
+func TestSystemPromptCarriesTheNarrationContract(t *testing.T) {
+	lower := strings.ToLower(aiSystemPrompt)
+	if !strings.Contains(lower, "one short sentence") || !strings.Contains(lower, "what failed and what you will try next") {
+		t.Errorf("system prompt %q lacks the commentary contract: the model must be told to narrate each step and each failure", aiSystemPrompt)
+	}
+}
+
 // restoreAIChatRetryDelays shortens the provider-retry backoff so retry tests do not sit out the
 // production waits, and puts the real table back when the test ends.
 func restoreAIChatRetryDelays(t *testing.T) {
