@@ -36,6 +36,34 @@ func TestMatchesAlwaysConfirmLeavesUnrelatedCommandsAlone(t *testing.T) {
 	}
 }
 
+// The list pins acts, not words that merely appear inside a flag name: "format *" used to match
+// the --format flag of a "docker ps", so a routine read asked for confirmation even in bypass
+// mode. The anchored left side is the guard, and the act must stay caught at every command
+// position it can arrive at.
+func TestMatchesAlwaysConfirmAnchorsPatternsToCommandPositions(t *testing.T) {
+	pinned := []string{"format *"}
+	missed := []string{
+		"docker ps -a --format '{{.Names}}'",
+		"kubectl get pods --format json",
+	}
+	for _, cmd := range missed {
+		if p, hit := MatchesAlwaysConfirm(pinned, cmd); hit {
+			t.Errorf("%q was pinned by %q, want a flag whose name ends in the pattern word untouched", cmd, p)
+		}
+	}
+	caught := []string{
+		"format /dev/sdb1",
+		"sudo format /dev/sdb1",
+		"/bin/format /dev/sdb1",
+		"cd /tmp; format /dev/sdb1",
+	}
+	for _, cmd := range caught {
+		if _, hit := MatchesAlwaysConfirm(pinned, cmd); !hit {
+			t.Errorf("%q was not pinned by %q, want the act caught at every command position", cmd, pinned[0])
+		}
+	}
+}
+
 // '*' spans spaces because command lines are one line, and '?' names the family of a tool
 // without listing each member; the named pattern must come back for the audit row to say which
 // entry fired.
