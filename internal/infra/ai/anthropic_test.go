@@ -592,3 +592,128 @@ func TestAnthropicMarksTruncatedWhenStopReasonIsMaxTokens(t *testing.T) {
 		t.Errorf("Truncated = false, want true when stop_reason is max_tokens")
 	}
 }
+
+// A gateway that does not accept the thinking request shape answers 400 naming it. The adapter
+// retries once at the pre-thinking shape; the service layer remembers the refusal so the
+// round-trip is paid once per endpoint, not once per send.
+func TestAnthropic400NamingThinkingRetriesWithoutIt(t *testing.T) {
+	rec := &recorded{}
+	calls := 0
+	srv := providerThat(t, func(w http.ResponseWriter) {
+		calls++
+		if calls == 1 {
+			w.WriteHeader(http.StatusBadRequest)
+			io.WriteString(w, `{"type":"error","error":{"type":"invalid_request_error","message":"thinking: not supported for this model"}}`)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		io.WriteString(w, `{"type":"message","role":"assistant","content":[{"type":"text","text":"plain win"}],"stop_reason":"end_turn"}`)
+	}, rec)
+	defer srv.Close()
+
+	client, err := New(domain.AIDialectAnthropic)
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+	res, err := client.Turn(context.Background(), domain.AITurnRequest{
+		Creds:    testCreds(srv.URL, domain.AIDialectAnthropic),
+		Messages: []domain.AIMessage{{Role: "user", Content: "go"}},
+	})
+	if err != nil {
+		t.Fatalf("Turn: %v", err)
+	}
+	if calls != 2 {
+		t.Errorf("got %d requests, want exactly one retry", calls)
+	}
+	if res.Text != "plain win" {
+		t.Errorf("Text = %q, want the second response's answer", res.Text)
+	}
+	if res.Degraded != "thinking" {
+		t.Errorf("Degraded = %q, want \"thinking\" so the service can remember it", res.Degraded)
+	}
+	var wire anthropicWire
+	decodeBody(t, rec, &wire)
+	if len(wire.Thinking) != 0 {
+		t.Errorf("retry sent thinking = %s, want the field absent", wire.Thinking)
+	}
+	if wire.MaxTokens != fallbackMaxTokens {
+		t.Errorf("retry max_tokens = %d, want the fallback %d: the raised cap existed only to make room for thinking", wire.MaxTokens, fallbackMaxTokens)
+	}
+}
+
+func TestAnthropic400NamingMaxTokensRetriesAtTheFallback(t *testing.T) {
+	rec := &recorded{}
+	calls := 0
+	srv := providerThat(t, func(w http.ResponseWriter) {
+		calls++
+		if calls == 1 {
+			w.WriteHeader(http.StatusBadRequest)
+			io.WriteString(w, `{"type":"error","error":{"type":"invalid_request_error","message":"max_tokens: 16000 > this model's limit"}}`)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		io.WriteString(w, `{"type":"message","role":"assistant","content":[{"type":"text","text":"smaller win"}],"stop_reason":"end_turn"}`)
+	}, rec)
+	defer srv.Close()
+
+	client, err := New(domain.AIDialectAnthropic)
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+	res, err := client.Turn(context.Background(), domain.AITurnRequest{
+		Creds:    testCreds(srv.URL, domain.AIDialectAnthropic),
+		Messages: []domain.AIMessage{{Role: "user", Content: "go"}},
+	})
+	if err != nil {
+		t.Fatalf("Turn: %v", err)
+	}
+	if calls != 2 {
+		t.Errorf("got %d requests, want exactly one retry", calls)
+	}
+	if res.Degraded != "max_tokens" {
+		t.Errorf("Degraded = %q, want \"max_tokens\"", res.Degraded)
+	}
+	var wire anthropicWire
+	decodeBody(t, rec, &wire)
+	if len(wire.Thinking) == 0 {
+		t.Errorf("retry sent no thinking, want thinking kept: only the cap was rejected, got %s", wire.Thinking)
+	}
+	if wire.MaxTokens != fallbackMaxTokens {
+		t.Errorf("retry max_tokens = %d, want the fallback %d", wire.MaxTokens, fallbackMaxTokens)
+	}
+}
+
+// Review Focus 3: a 400 that names neither knob is a real failure, not a degradation cue. One
+// request, no retry loop - and the body's text never reaches the error, because a gateway error
+// can quote the request, which holds the key.
+func TestDegraded400ThatNamesNothingStillFails(t *testing.T) {
+	rec := &recorded{}
+	calls := 0
+	srv := providerThat(t, func(w http.ResponseWriter) {
+		calls++
+		w.WriteHeader(http.StatusBadRequest)
+		io.WriteString(w, `{"type":"error","error":{"type":"invalid_request_error","message":"temperature is no longer supported"}}`)
+	}, rec)
+	defer srv.Close()
+
+	client, err := New(domain.AIDialectAnthropic)
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+	_, err = client.Turn(context.Background(), domain.AITurnRequest{
+		Creds:    testCreds(srv.URL, domain.AIDialectAnthropic),
+		Messages: []domain.AIMessage{{Role: "user", Content: "go"}},
+	})
+	if err == nil {
+		t.Fatal("Turn returned no error for a 400 that names no knob")
+	}
+	if calls != 1 {
+		t.Errorf("got %d requests, want one: a refusal to name a knob must not start a retry loop", calls)
+	}
+	if !errors.Is(err, domain.ErrAIRequestRejected) {
+		t.Errorf("Turn error %v does not wrap ErrAIRequestRejected", err)
+	}
+	if strings.Contains(err.Error(), "temperature") {
+		t.Errorf("error %q quotes the provider error body", err)
+	}
+}

@@ -68,6 +68,12 @@ type AIChatService struct {
 	mu        sync.Mutex
 	histories map[string][]domain.AIMessage
 	cancels   map[string]context.CancelFunc
+	// degraded remembers endpoints whose request knobs were refused, keyed by
+	// dialect|baseURL|model: all three decide whether a knob fits, so the same gateway under
+	// another model gets the full request again. Only "thinking" changes the next request
+	// (domain.AITurnRequest.DisableThinking); a max_tokens refusal is retried inside one Turn
+	// by the adapter and costs at most one round-trip per send thereafter.
+	degraded map[string]string
 }
 
 func NewAIChatService(cfg AIChatServiceConfig) *AIChatService {
@@ -82,6 +88,7 @@ func NewAIChatService(cfg AIChatServiceConfig) *AIChatService {
 		emit:      emit,
 		histories: make(map[string][]domain.AIMessage),
 		cancels:   make(map[string]context.CancelFunc),
+		degraded:  make(map[string]string),
 		history:   cfg.History,
 	}
 }
@@ -216,11 +223,33 @@ func (s *AIChatService) askModel(ctx context.Context, creds domain.AICreds, clie
 	if nudge != "" {
 		messages = append(messages, domain.AIMessage{Role: "user", Content: nudge})
 	}
-	return client.Turn(turnCtx, domain.AITurnRequest{
-		Creds:    creds,
-		Messages: messages,
-		Tools:    AIToolDefs(),
-	})
+	key := degradationKey(creds)
+	s.mu.Lock()
+	wasDegraded := s.degraded[key]
+	s.mu.Unlock()
+	req := domain.AITurnRequest{
+		Creds:           creds,
+		Messages:        messages,
+		Tools:           AIToolDefs(),
+		DisableThinking: wasDegraded == "thinking",
+	}
+	res, err := client.Turn(turnCtx, req)
+	if err != nil {
+		return res, err
+	}
+	if res.Degraded != "" {
+		s.mu.Lock()
+		s.degraded[key] = res.Degraded
+		s.mu.Unlock()
+	}
+	return res, nil
+}
+
+// degradationKey identifies an endpoint by everything that decides whether a request knob fits:
+// dialect (the request shape itself), base URL (whose gateway answers), and model (which one the
+// gateway routes to).
+func degradationKey(creds domain.AICreds) string {
+	return creds.Dialect + "|" + creds.BaseURL + "|" + creds.Model
 }
 
 // aiTurnRetryDelays bounds how often, and after which waits, the loop re-asks one provider call

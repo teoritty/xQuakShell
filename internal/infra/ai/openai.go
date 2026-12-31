@@ -3,6 +3,7 @@ package ai
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -198,8 +199,16 @@ func (c *openAIChat) Turn(ctx context.Context, req domain.AITurnRequest) (domain
 	if err != nil {
 		return domain.AITurnResult{}, err
 	}
-	resp, err := c.tr.send(httpReq)
+	// This dialect sends no thinking knob and no max_tokens, so there is nothing to degrade:
+	// the 400 classification is only asked to say that, and the request is refused with the
+	// shared sentinel. A gateway that rejects reasoning output has no request knob here to name;
+	// the turn simply fails, and the service surfaces it.
+	resp, _, err := c.tr.sendClassified(httpReq, false, false)
 	if err != nil {
+		var status ErrStatus
+		if errors.As(err, &status) && int(status) == http.StatusBadRequest {
+			return domain.AITurnResult{}, fmt.Errorf("%w: %w", domain.ErrAIRequestRejected, err)
+		}
 		return domain.AITurnResult{}, err
 	}
 	defer resp.Body.Close()

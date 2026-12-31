@@ -854,3 +854,40 @@ func TestSystemPromptTellsTheModelToRecoverFromFailedCommands(t *testing.T) {
 		t.Errorf("system prompt %q lacks the failure-recovery contract: the model must be told to read a failed command's output and try again", aiSystemPrompt)
 	}
 }
+
+// The adapter degrades once per call; the service remembers, so the gateway's refusal
+// round-trip is paid once per endpoint for the life of the app. Keying on dialect+base URL+model
+// matters because all three decide whether the knob fits: the same gateway under a different
+// model must get the thinking request again.
+func TestServiceRemembersDegradedEndpoint(t *testing.T) {
+	h := newAIChatHarness(enabledChatSettings())
+	h.client.answers = []domain.AITurnResult{{Text: "ok", Degraded: "thinking"}}
+	creds := domain.AICreds{
+		Dialect: domain.AIDialectAnthropic,
+		BaseURL: "https://gateway.example/v1",
+		APIKey:  "sk-test",
+		Model:   "m1",
+	}
+
+	if _, err := h.svc.askModel(context.Background(), creds, h.client, "chat1", ""); err != nil {
+		t.Fatalf("first askModel: %v", err)
+	}
+	if h.client.request(0).DisableThinking {
+		t.Error("first request already disabled thinking, want the full shape until the endpoint refuses it")
+	}
+	if _, err := h.svc.askModel(context.Background(), creds, h.client, "chat1", ""); err != nil {
+		t.Fatalf("second askModel: %v", err)
+	}
+	if !h.client.request(1).DisableThinking {
+		t.Error("second request still asked for thinking, want it disabled after the endpoint degraded")
+	}
+
+	other := creds
+	other.Model = "m2"
+	if _, err := h.svc.askModel(context.Background(), other, h.client, "chat1", ""); err != nil {
+		t.Fatalf("askModel with another model: %v", err)
+	}
+	if h.client.request(2).DisableThinking {
+		t.Error("another model on the same base URL lost thinking, want the memo scoped to the key that degraded")
+	}
+}

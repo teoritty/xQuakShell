@@ -3,6 +3,7 @@ package ai
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -253,14 +254,33 @@ type antError struct {
 	Message string `json:"message"`
 }
 
+// Turn runs one model turn, degrading once inside the call when the provider's 400 names a knob
+// this request sent. The service layer memoizes the outcome (AITurnResult.Degraded), so the
+// refusal round-trip is paid once per endpoint rather than once per send.
 func (c *anthropicClient) Turn(ctx context.Context, req domain.AITurnRequest) (domain.AITurnResult, error) {
+	res, names, err := c.turnOnce(ctx, req, "")
+	if err == nil || names == "" {
+		return res, err
+	}
+	res2, _, err2 := c.turnOnce(ctx, req, names)
+	if err2 != nil {
+		return domain.AITurnResult{}, err2
+	}
+	res2.Degraded = names
+	return res2, nil
+}
+
+// degraded records which knob a previous 400 in this same Turn named: "thinking" asks for the
+// pre-thinking shape, "max_tokens" keeps thinking but drops the raised cap. An empty value asks
+// for the best shape the port describes.
+func (c *anthropicClient) turnOnce(ctx context.Context, req domain.AITurnRequest, degraded string) (domain.AITurnResult, string, error) {
 	tools, err := antTools(req.Tools)
 	if err != nil {
-		return domain.AITurnResult{}, err
+		return domain.AITurnResult{}, "", err
 	}
 	system, messages, err := splitMessages(req.Messages)
 	if err != nil {
-		return domain.AITurnResult{}, err
+		return domain.AITurnResult{}, "", err
 	}
 	payload := antRequest{
 		Model:     req.Creds.Model,
@@ -273,30 +293,37 @@ func (c *anthropicClient) Turn(ctx context.Context, req domain.AITurnRequest) (d
 		// burst at the end.
 		Stream: req.OnDelta != nil || req.OnThinking != nil,
 	}
-	// DisableThinking sends the pre-thinking request shape outright, so a gateway that refuses
-	// thinking pays the refusal once per conversation rather than once per send.
-	if !req.DisableThinking {
+	wantThinking := !req.DisableThinking && degraded != "thinking"
+	if wantThinking {
 		payload.Thinking = &antThinking{Type: "adaptive", Display: "summarized"}
-		payload.MaxTokens = thinkingMaxTokens
+		if degraded != "max_tokens" {
+			payload.MaxTokens = thinkingMaxTokens
+		}
 	}
 	httpReq, err := c.tr.newRequest(ctx, joinEndpoint(req.Creds.BaseURL, messagesPath), payload, apiKeyAuth(req.Creds.APIKey))
 	if err != nil {
-		return domain.AITurnResult{}, err
+		return domain.AITurnResult{}, "", err
 	}
-	resp, err := c.tr.send(httpReq)
+	resp, names, err := c.tr.sendClassified(httpReq, wantThinking, payload.MaxTokens == thinkingMaxTokens)
 	if err != nil {
-		return domain.AITurnResult{}, err
+		var status ErrStatus
+		if errors.As(err, &status) && int(status) == http.StatusBadRequest {
+			return domain.AITurnResult{}, names, fmt.Errorf("%w: %w", domain.ErrAIRequestRejected, err)
+		}
+		return domain.AITurnResult{}, names, err
 	}
 	defer resp.Body.Close()
 
 	if req.OnDelta == nil && req.OnThinking == nil {
 		raw, err := readCapped(resp.Body, maxResponseBytes)
 		if err != nil {
-			return domain.AITurnResult{}, err
+			return domain.AITurnResult{}, "", err
 		}
-		return parseMessage(raw)
+		res, err := parseMessage(raw)
+		return res, "", err
 	}
-	return c.stream(ctx, resp.Body, req.OnDelta, req.OnThinking)
+	res, err := c.stream(ctx, resp.Body, req.OnDelta, req.OnThinking)
+	return res, "", err
 }
 
 func (c *anthropicClient) stream(ctx context.Context, body io.Reader, onDelta, onThinking func(string)) (domain.AITurnResult, error) {

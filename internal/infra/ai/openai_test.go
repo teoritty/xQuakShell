@@ -672,3 +672,39 @@ func TestOpenAIMarksTruncatedWhenFinishReasonIsLength(t *testing.T) {
 		t.Errorf("Truncated = false, want true when finish_reason is length")
 	}
 }
+
+// This dialect sends no thinking knob and never raises a cap, so a 400 here is only classified:
+// it must surface as ErrAIRequestRejected for the service layer, must not retry, and must not
+// echo the body - this fixture deliberately puts the key in the body to prove the capped error
+// read used for classification never leaks it.
+func TestOpenAI400WrapsErrAIRequestRejectedWithoutLeakingTheBody(t *testing.T) {
+	rec := &recorded{}
+	calls := 0
+	srv := providerThat(t, func(w http.ResponseWriter) {
+		calls++
+		w.WriteHeader(http.StatusBadRequest)
+		io.WriteString(w, `{"error":{"type":"invalid_request_error","message":"bad model: `+testAPIKey+`"}}`)
+	}, rec)
+	defer srv.Close()
+
+	client, err := New(domain.AIDialectOpenAI)
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+	_, err = client.Turn(context.Background(), domain.AITurnRequest{
+		Creds:    testCreds(srv.URL, domain.AIDialectOpenAI),
+		Messages: []domain.AIMessage{{Role: "user", Content: "hi"}},
+	})
+	if err == nil {
+		t.Fatal("Turn returned no error for HTTP 400")
+	}
+	if calls != 1 {
+		t.Errorf("got %d requests, want one: this dialect has no knob to degrade", calls)
+	}
+	if !errors.Is(err, domain.ErrAIRequestRejected) {
+		t.Errorf("Turn error %v does not wrap ErrAIRequestRejected", err)
+	}
+	if strings.Contains(err.Error(), testAPIKey) {
+		t.Errorf("error %q leaks the API key from the provider error body", err)
+	}
+}

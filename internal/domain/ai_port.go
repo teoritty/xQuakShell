@@ -3,7 +3,13 @@ package domain
 import (
 	"context"
 	"encoding/json"
+	"errors"
 )
+
+// ErrAIRequestRejected reports that the provider refused the request shape itself (HTTP 400 /
+// invalid_request), as opposed to a credential, rate or server failure. It is what lets the chat
+// service decide to degrade a request knob once and remember, without matching transport details.
+var ErrAIRequestRejected = errors.New("AI provider rejected the request shape")
 
 // AICreds is one turn's worth of endpoint configuration, including the key that authorizes it. It is
 // assembled inside infra from the vault, and it never travels back out: the only direction this data
@@ -103,6 +109,11 @@ type AITurnResult struct {
 	// an answer can end mid-sentence with no error anywhere; the loop turns
 	// this into a visible cut rather than a silently shortened reply.
 	Truncated bool
+	// Degraded names the request knob the provider refused before accepting an older shape -
+	// "" | "thinking" | "max_tokens" - and is set only when the adapter retried at that older
+	// shape inside one Turn. It is a fact about the endpoint, not the answer, so the chat
+	// service memoizes it per dialect+baseURL+model and stops paying the refusal round-trip.
+	Degraded string
 }
 
 // AIClient is the port for one provider turn, the seam between the agent loop in usecase and the

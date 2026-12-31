@@ -106,20 +106,68 @@ func (t *transport) newRequest(ctx context.Context, endpoint string, payload any
 	return req, nil
 }
 
-// send performs the request and returns a body only when the provider answered with something this
-// package can parse. Any 2xx counts, because the OpenAI-compatible endpoints this dialect is aimed at
-// are as often a third-party gateway as api.openai.com. A refused request's body is never read at
-// all: some gateways echo the request in the error, and this request carries the credential.
+// maxErrorEnvelopeBytes bounds the one classified read of a 400 body. Error envelopes are
+// small; the cap exists so a hostile endpoint cannot make the classification read expensive.
+const maxErrorEnvelopeBytes = 1 << 16
+
+// send performs the request and returns a body only when the provider answered with something
+// this package can parse. Any 2xx counts, because the OpenAI-compatible endpoints this dialect is
+// aimed at are as often a third-party gateway as api.openai.com. A refused request's body reaches
+// the caller not at all: some gateways echo the request in the error, and this request carries
+// the credential. The single exception is sendClassified's bounded 400 read, whose bytes are
+// parsed for two field names and discarded - nothing that read returns can carry them.
 func (t *transport) send(req *http.Request) (*http.Response, error) {
+	resp, _, err := t.sendClassified(req, false, false)
+	return resp, err
+}
+
+// sendClassified is the turn entry point: same rules as send, plus one bounded read of a 400
+// body to learn which request knob the provider refused - sentThinking and raisedCap say which
+// knobs this request actually carried, so an absent knob is never blamed. The returned name is
+// all the body contributes; the body itself never travels further than this call.
+func (t *transport) sendClassified(req *http.Request, sentThinking, raisedCap bool) (*http.Response, string, error) {
 	resp, err := t.httpClient.Do(req)
 	if err != nil {
-		return nil, fmt.Errorf("AI request failed: %w", err)
+		return nil, "", fmt.Errorf("AI request failed: %w", err)
 	}
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		resp.Body.Close()
-		return nil, ErrStatus(resp.StatusCode)
+		defer resp.Body.Close()
+		names := ""
+		if resp.StatusCode == http.StatusBadRequest {
+			if body, rerr := readCapped(resp.Body, maxErrorEnvelopeBytes); rerr == nil {
+				names = rejectedFeature(body, sentThinking, raisedCap)
+			}
+		}
+		return nil, names, ErrStatus(resp.StatusCode)
 	}
-	return resp, nil
+	return resp, "", nil
+}
+
+// rejectedFeature reports which of the knobs the caller sent a 400 error envelope names -
+// "thinking", "max_tokens", or "" when it blames something the caller does not control. Only the
+// envelope's type and message fields are read, and the message's text is matched and dropped,
+// never returned: an error envelope from a gateway can quote the request, and the request holds
+// the key.
+func rejectedFeature(body []byte, sentThinking, raisedCap bool) string {
+	var envelope struct {
+		Error struct {
+			Type    string `json:"type"`
+			Message string `json:"message"`
+		} `json:"error"`
+	}
+	if err := json.Unmarshal(body, &envelope); err != nil {
+		return ""
+	}
+	if !strings.Contains(envelope.Error.Type, "invalid_request") {
+		return ""
+	}
+	switch {
+	case sentThinking && strings.Contains(envelope.Error.Message, "thinking"):
+		return "thinking"
+	case raisedCap && strings.Contains(envelope.Error.Message, "max_tokens"):
+		return "max_tokens"
+	}
+	return ""
 }
 
 // readCapped reads limit+1 bytes so an endpoint that keeps sending is detected instead of read to
