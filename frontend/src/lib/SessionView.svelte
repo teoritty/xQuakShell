@@ -6,7 +6,7 @@
   import FileTree from './FileTree.svelte';
   import LocalFileTree from './LocalFileTree.svelte';
   import TransferPanel from './TransferPanel.svelte';
-  import { createEventDispatcher, onDestroy, onMount } from 'svelte';
+  import { onDestroy, onMount } from 'svelte';
   import type { Session } from '../stores/appState';
   import { closeSession } from '../actions/sessionActions';
   import { reconnectNow, stopAutoReconnect } from '../actions/reconnectActions';
@@ -17,6 +17,7 @@
   import { hasFilePanel } from './filePanelCapability';
   import AIPanel from './ai/AIPanel.svelte';
   import { handoverAIHomeTo } from '../stores/aiHomeState';
+  import { openAIPanelFor, closeAIPanel } from '../stores/aiPanelState';
   import { Loader2, XCircle, Circle } from 'lucide-svelte';
 
   export let session: Session;
@@ -30,14 +31,12 @@
    */
   export let aiOpen: boolean = false;
 
-  const dispatch = createEventDispatcher<{ aiHandover: void; aiFiles: void }>();
-
   // A connection made while the window-less chat dock was open takes this session over: the dock
   // closes and the chat continues here, in the AI column over the file browser, under the same
-  // chat id - the conversation moves, nothing resets. The first session mounted wins; the tile
-  // opens the column on the aiHandover event.
+  // chat id - the conversation moves, nothing resets. The first session mounted wins; the panel
+  // flag is a store now, so this writes it directly instead of asking the tile to.
   onMount(() => {
-    if (handoverAIHomeTo(session.sessionId)) dispatch('aiHandover');
+    if (handoverAIHomeTo(session.sessionId)) openAIPanelFor(session.sessionId);
   });
 
   // Rebuilt when the session changes, so the terminal is never wired to the previous tab's id.
@@ -153,7 +152,7 @@
         sessionId={session.sessionId}
         localRoot={localPanePath}
         filesToggle={showFilePanel}
-        on:files={() => dispatch('aiFiles')}
+        on:files={() => closeAIPanel()}
       />
     </div>
     {/if}

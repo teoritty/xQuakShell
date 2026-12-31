@@ -107,15 +107,15 @@ assert(
 );
 
 // Handover: a session appearing while the home dock is open must open the AI column over the file
-// browser (not a fresh chat) and give the panel a way back. The chain store → SessionView →
-// TileGroup is invisible until it breaks, so the shape is pinned.
+// browser (not a fresh chat) and give the panel a way back. The flag is a store now - SessionView
+// writes it, the tile renders from it - so the pinned chain is store → SessionView → store read.
 assert(
-  /handoverAIHomeTo\(session\.sessionId\)/.test(sessionView) && /dispatch\('aiHandover'\)/.test(sessionView),
-  'a mounting session takes over the open home chat and asks its tile to open the AI column'
+  /handoverAIHomeTo\(session\.sessionId\)/.test(sessionView) && /openAIPanelFor\(session\.sessionId\)/.test(sessionView),
+  'a mounting session takes over the open home chat and opens the AI column through the store'
 );
 assert(
-  /on:aiHandover=\{\(\) => \(aiOpenFor = tab\.session\.sessionId\)\}/.test(tileGroup),
-  'the tile answers the handover by opening the AI column for exactly that session'
+  /aiOpen=\{\$aiPanelOpenFor === tab\.session\.sessionId\}/.test(tileGroup),
+  'the tile renders the AI column for exactly the session the store names'
 );
 assert(
   /filesToggle=\{showFilePanel\}/.test(sessionView) && /dispatch\('files'\)/.test(panel) && !/filesToggle/.test(homeDock),

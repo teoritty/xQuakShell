@@ -27,17 +27,21 @@ export interface AIAttachmentPlan {
 }
 
 /**
- * Which live session the reopen targets. Deliberately not appState.activeTabId: that store is
- * only healed by the tile layout's own reconcile, and it happily names a plugin surface or a
- * local terminal. What the user sees is the layout - the active tile's active session tab when
- * one exists, otherwise the first remaining session, so a lost panel lands somewhere real.
+ * The layout's active session tab, or '' when the active tab is not a live session (a plugin
+ * surface, a local shell, or an id reconcile has not healed yet). Deliberately not
+ * appState.activeTabId: that store is only healed by the tile layout's own reconcile, and it
+ * happily names non-session tabs. What the user sees is the layout.
  */
-export function resolveActiveSessionId(layout: TileLayout, remaining: { sessionId: string }[]): string {
+function liveActiveSessionTab(layout: TileLayout, remaining: { sessionId: string }[]): string {
   const live = new Set(remaining.map((s) => s.sessionId));
   const tile = layout.tiles.find((t) => t.id === layout.activeTileId) ?? layout.tiles[0];
   const active = tile?.activeTabId ?? '';
-  if (live.has(active)) return active;
-  return remaining[0]?.sessionId ?? '';
+  return live.has(active) ? active : '';
+}
+
+/** Which live session the reopen targets: the active session tab, else the first remaining one. */
+export function resolveActiveSessionId(layout: TileLayout, remaining: { sessionId: string }[]): string {
+  return liveActiveSessionTab(layout, remaining) || remaining[0]?.sessionId || '';
 }
 
 export function planAIAttachment(
@@ -72,10 +76,10 @@ export function planAIAttachment(
   return { panelOpenFor: activeSessionId, homeOpen: s.homeOpen, adopt: null, toHome: '' };
 }
 
-/** Watches the sessions list and re-attaches the panel per plan. Returns the unsubscribe. */
+/** Watches sessions and the tile layout, re-attaching the panel per plan. Returns the unsubscribe. */
 export function startAIAttachmentWatch(): () => void {
   let seen = new Set(get(sessions).map((s) => s.sessionId));
-  return sessions.subscribe((list) => {
+  const offSessions = sessions.subscribe((list) => {
     const now = new Set(list.map((s) => s.sessionId));
     const removed = [...seen].filter((id) => !now.has(id));
     seen = now;
@@ -95,4 +99,22 @@ export function startAIAttachmentWatch(): () => void {
     aiPanelOpenFor.set(plan.panelOpenFor);
     aiHomeOpen.set(plan.homeOpen);
   });
+
+  // Follow mode: the open panel trails the user's active session tab - one chat follows the
+  // connection it is attached to. A non-session tab (surface, local shell) leaves the panel
+  // where it is: the chat waits for the next live session rather than jumping at every tab.
+  const offLayout = tileLayout.subscribe((layout) => {
+    if (get(aiChatMode) !== 'follow') return;
+    const panel = get(aiPanelOpenFor);
+    if (!panel) return;
+    const list = get(sessions);
+    if (!list.some((s) => s.sessionId === panel)) return; // removal is the sessions pass's job
+    const active = liveActiveSessionTab(layout, list);
+    if (active && active !== panel) aiPanelOpenFor.set(active);
+  });
+
+  return () => {
+    offSessions();
+    offLayout();
+  };
 }

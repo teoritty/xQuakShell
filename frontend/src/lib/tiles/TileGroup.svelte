@@ -26,6 +26,7 @@
   import { hasFilePanel } from '../filePanelCapability';
   import { collapsedTileFilePanels, toggleTileFilePanel } from '../../stores/tileFilePanel';
   import { aiFeatureEnabled, refreshAIFeatureEnabled } from '../../actions/aiActions';
+  import { aiPanelOpenFor, openAIPanelFor, closeAIPanel } from '../../stores/aiPanelState';
   import { Combine, PanelRightClose, PanelRightOpen, Sparkles } from 'lucide-svelte';
 
   export let tile: TileGroup;
@@ -61,11 +62,11 @@
   // one rather than showing a control that would open nothing.
   $: showFilesToggle = !!activeSession && hasFilePanel(activeSession, $connectionProtocols);
 
-  // Which tab in this tile has the AI panel open, by session id: a tile renders every one of its
-  // tabs, so the panel has to name the tab it was opened for. It is deliberately not the file
-  // panel's collapse flag — opening the assistant leaves `collapsedTileFilePanels` exactly as it was,
-  // and closing it brings the user's own file panes back.
-  let aiOpenFor = '';
+  // Which session carries the AI panel lives in aiPanelState, not here: the attachment rules
+  // move the panel when a session closes or the active tab changes, and component-local state
+  // died with the tile. It is deliberately not the file panel's collapse flag — opening the
+  // assistant leaves `collapsedTileFilePanels` exactly as it was, and closing it brings the
+  // user's own file panes back.
   // Read from the vault per session rather than cached once, so switching AI on in Settings lights
   // the button without restarting the application.
   let aiCheckedSessionId = '';
@@ -77,7 +78,8 @@
 
   function toggleAIPanel() {
     if (!activeSession) return;
-    aiOpenFor = aiOpenFor === activeSession.sessionId ? '' : activeSession.sessionId;
+    if ($aiPanelOpenFor === activeSession.sessionId) closeAIPanel();
+    else openAIPanelFor(activeSession.sessionId);
   }
 
   function inRect(el: HTMLElement | undefined, x: number, y: number): boolean {
@@ -188,8 +190,8 @@
     {#if showAIToggle}
       <button
         class="tile-action"
-        title={aiOpenFor === activeSession?.sessionId ? $t('ai.panel.hide') : $t('ai.panel.show')}
-        aria-pressed={aiOpenFor === activeSession?.sessionId}
+        title={$aiPanelOpenFor === activeSession?.sessionId ? $t('ai.panel.hide') : $t('ai.panel.show')}
+        aria-pressed={$aiPanelOpenFor === activeSession?.sessionId}
         on:click|stopPropagation={toggleAIPanel}
       >
         <Sparkles size={18} />
@@ -209,9 +211,7 @@
           session={tab.session}
           active={tile.activeTabId === tab.session.sessionId}
           filesCollapsed={collapsed}
-          aiOpen={aiOpenFor === tab.session.sessionId}
-          on:aiHandover={() => (aiOpenFor = tab.session.sessionId)}
-          on:aiFiles={() => (aiOpenFor = '')}
+          aiOpen={$aiPanelOpenFor === tab.session.sessionId}
         />
       {:else if tab.kind === 'local'}
         <LocalTerminalView

@@ -9,6 +9,7 @@ import {
   type AIAttachmentSnapshot,
 } from './aiSessionActions';
 import { sessions, type Session } from '../stores/appState';
+import { tileLayout } from '../stores/tileLayout';
 import { aiPanelOpenFor, openAIPanelFor, closeAIPanel } from '../stores/aiPanelState';
 import { aiChatMode } from '../stores/aiChatMode';
 import { aiChatIdForSession, ensureAIChatId, currentAIChatBindings, dropAITranscript } from '../stores/aiChatState';
@@ -25,7 +26,7 @@ function session(id: string): Session {
     connectionId: 'c-' + id,
     connectionName: id,
     protocol: 'ssh',
-    state: 'connected',
+    state: 'ready',
     errorMessage: '',
   };
 }
@@ -179,4 +180,35 @@ function snap(over: Partial<AIAttachmentSnapshot>): AIAttachmentSnapshot {
   aiChatMode.set('follow');
   sessions.set([]);
   console.log('aiSessionActions: TestLostSessionStillTriggersAttachment passed');
+}
+
+// --- follow mode: the open panel follows the active session tab ---
+{
+  const stopWatch = startAIAttachmentWatch();
+  aiChatMode.set('follow');
+  sessions.set([session('sA'), session('sB')]);
+  const layout = (activeTab: string): TileLayout => ({
+    ...emptyLayout(),
+    tiles: [{ id: 't1', tabs: ['sA', 'sB'], activeTabId: activeTab }],
+    activeTileId: 't1',
+  });
+  tileLayout.set(layout('sA'));
+  const windowChat = ensureAIChatId('sA');
+  openAIPanelFor('sA');
+
+  tileLayout.set(layout('sB'));
+  assert(get(aiPanelOpenFor) === 'sB', 'follow mode: activating another session tab moves the open panel there');
+  assert(aiChatIdForSession('sB') === windowChat, 'and the panel still renders the one window chat');
+
+  tileLayout.set(layout('surface-1'));
+  assert(
+    get(aiPanelOpenFor) === 'sB',
+    'activating a non-session tab leaves the panel where it is: the chat waits for the next live session',
+  );
+
+  stopWatch();
+  closeAIPanel();
+  sessions.set([]);
+  tileLayout.set(emptyLayout());
+  console.log('aiSessionActions: TestFollowPanelFollowsActiveTab passed');
 }

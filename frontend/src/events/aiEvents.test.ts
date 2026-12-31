@@ -5,7 +5,7 @@ import { setGateway, setRuntime } from '../backend/context';
 import { createFakeGateway } from '../backend/fakeGateway';
 import type { RuntimeGateway } from '../backend/gateway';
 import { subscribeToEvents } from './subscribe';
-import { aiTranscripts, dropAITranscript, ensureAIChatId, startNewAIChat } from '../stores/aiChatState';
+import { aiTranscripts, dropAITranscript, ensureAIChatId, startNewAIChat, aiChatIdForSession } from '../stores/aiChatState';
 import { aiHomeOpen, handoverAIHomeTo } from '../stores/aiHomeState';
 import { aiChatMode } from '../stores/aiChatMode';
 import { pendingAIConfirms, enqueueAIConfirm, type AIConfirmQuestion } from '../stores/aiConfirmState';
@@ -136,6 +136,12 @@ function run() {
     ensureAIChatId('s-22') === freshWindow,
     'the fresh chat replaces the old one for every session, not just the one that asked',
   );
+  // The dock→session handover must keep working in follow mode: the window chat simply gains a
+  // door. Pinned before the wiring change so a refactor cannot quietly break it.
+  aiHomeOpen.set(true);
+  assert(handoverAIHomeTo('s-23') === true, 'follow mode: an appearing session still takes over the open dock');
+  assert(get(aiHomeOpen) === false, 'and the dock closes in follow mode too');
+  assert(aiChatIdForSession('s-23') === freshWindow, 'what is taken over is the unchanged window chat itself');
 
   console.log('aiEvents.test.ts passed');
 }

@@ -33,6 +33,7 @@
   // surface (ADR-015) — so they route through the tab layer, not the session one.
   import { focusNextTab, focusPrevTab, closeActiveTab } from './actions/tabActions';
   import { startDetachedTabs } from './actions/detachActions';
+  import { startAIAttachmentWatch } from './actions/aiSessionActions';
   import DetachDropOverlay from './lib/DetachDropOverlay.svelte';
   import { getSettings, applyAppearanceSettings } from './actions/settingsActions';
   import { parseHotkeyEvent } from './hotkeys/hotkeys';
@@ -120,6 +121,7 @@
     subscribeSyncEvents();
     const stopReconnectWatcher = startAutoReconnect();
     const stopDetachedTabs = startDetachedTabs();
+    const stopAIAttachment = startAIAttachmentWatch();
     initPluginContributionEvents();
     initPluginViewMessageEvents();
     void refreshPluginContributions();
@@ -209,6 +211,7 @@
       window.removeEventListener('app-settings-updated', settingsChanged as EventListener);
       stopReconnectWatcher();
       stopDetachedTabs();
+      stopAIAttachment();
     };
   });
 
