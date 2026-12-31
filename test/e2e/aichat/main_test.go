@@ -3,15 +3,17 @@
 // E2E harness for the AI chat pipeline: it boots the real app under `wails dev`,
 // drives it over the dev IPC WebSocket exactly as the webview does, and reads
 // the `ai:chat` event stream back. The scenario tests live in scenarios_test.go;
-// this file is lifecycle, isolation and transport only.
+// this file is lifecycle and transport. Data-directory isolation and the
+// dev-console rejection detector live in the harness subpackage, where their
+// unit tests can run (and run under -race) without booting the app.
 //
 // Isolation is non-negotiable: build/bin/data — the developer's real vault,
-// audit db and plugins — is renamed aside for the run and restored on every
-// exit path. The backup is never read or deleted. The run's own throwaway vault
-// (fake credentials only) is what gets removed. A sentinel file records an
-// unfinished run so the next one refuses to guess: an unrecoverable state is
-// reported with exact paths and left for a human, which is the safe half of the
-// promise.
+// audit db and plugins — is renamed aside for the run and restored exactly once
+// on every exit path. The backup is never read or deleted. The run's own
+// throwaway vault (fake credentials only) is what gets removed. A sentinel file
+// records an unfinished run so the next one refuses to guess: an unrecoverable
+// state is reported with exact paths and left for a human, which is the safe
+// half of the promise.
 package aichat
 
 import (
@@ -34,23 +36,21 @@ import (
 	"time"
 
 	"github.com/gorilla/websocket"
+
+	"xquakshell/test/e2e/aichat/harness"
 )
 
 const (
-	devAddr      = "localhost:34115"
-	devOrigin    = "http://localhost:34115"
-	masterPass   = "e2e-only-password"
-	fakeKey      = "e2e-not-a-key"
-	aiEventName  = "ai:chat"
-	webviewFatal = "[Unhandled rejection]"
+	devAddr     = "localhost:34115"
+	devOrigin   = "http://localhost:34115"
+	masterPass  = "e2e-only-password"
+	fakeKey     = "e2e-not-a-key"
+	aiEventName = "ai:chat"
 )
 
 var (
 	provider *fakeProvider
 	client   *ipcClient
-
-	hitsMu        sync.Mutex
-	rejectionHits []string
 )
 
 func TestMain(m *testing.M) {
@@ -74,11 +74,11 @@ func mainRun(m *testing.M) int {
 		fmt.Fprintf(os.Stderr, "e2e-ai: wails dev log: %s\n", logPath)
 	}()
 
-	if err := clearStaleIsolation(root); err != nil {
+	if err := harness.ClearStale(root); err != nil {
 		fmt.Fprintln(os.Stderr, "e2e-ai:", err)
 		return 2
 	}
-	restore, err := isolateData(root)
+	restore, err := harness.Isolate(root)
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "e2e-ai: data isolation:", err)
 		return 2
@@ -99,7 +99,7 @@ func mainRun(m *testing.M) int {
 	}
 	cmd := exec.Command(bin, "dev")
 	cmd.Dir = root
-	rejection := &rejectionWriter{}
+	rejection := harness.NewRejectionScanner()
 	cmd.Stdout = io.MultiWriter(devLog, rejection)
 	cmd.Stderr = io.MultiWriter(devLog, rejection)
 	if err := cmd.Start(); err != nil {
@@ -146,9 +146,7 @@ func mainRun(m *testing.M) int {
 
 	rc := m.Run()
 
-	hitsMu.Lock()
-	hits := rejectionHits
-	hitsMu.Unlock()
+	hits := rejection.Hits()
 	if len(hits) > 0 {
 		fmt.Fprintf(os.Stderr, "e2e-ai: the webview reported %d unhandled rejection(s) during the run:\n", len(hits))
 		for _, h := range hits {
@@ -436,34 +434,6 @@ func waitForDev(cmd *exec.Cmd) error {
 	return fmt.Errorf("dev server never listened on %s within 8 minutes", devAddr)
 }
 
-// rejectionWriter is the Review Focus 5 detector: the wails dev console prints
-// `[Unhandled rejection]` for anything the webview's JS rejects, which is where
-// a browser-only frontend bug surfaces while every tsx suite stays green.
-type rejectionWriter struct {
-	partial string
-}
-
-func (w *rejectionWriter) Write(p []byte) (int, error) {
-	w.partial += string(p)
-	for {
-		i := strings.IndexByte(w.partial, '\n')
-		if i < 0 {
-			break
-		}
-		line := strings.TrimSpace(w.partial[:i])
-		w.partial = w.partial[i+1:]
-		if strings.Contains(line, webviewFatal) {
-			hitsMu.Lock()
-			rejectionHits = append(rejectionHits, line)
-			hitsMu.Unlock()
-		}
-	}
-	if len(w.partial) > 64*1024 {
-		w.partial = ""
-	}
-	return len(p), nil
-}
-
 func killProcessTree(cmd *exec.Cmd) {
 	if cmd.Process == nil {
 		return
@@ -492,108 +462,4 @@ func tailOf(logPath string) string {
 		data = data[len(data)-max:]
 	}
 	return "--- last " + strconv.Itoa(len(data)) + " bytes of dev log ---\n" + string(data)
-}
-
-// ---------------------------------------------------------------------------
-// Data directory isolation
-// ---------------------------------------------------------------------------
-
-func dataPaths(root string) (data, sentinel string) {
-	bin := filepath.Join(root, "build", "bin")
-	return filepath.Join(bin, "data"), filepath.Join(bin, ".e2e-ai-active")
-}
-
-// clearStaleIsolation handles the one crash the deferred restore cannot cover:
-// a run killed hard enough that no defer ran. If the interrupted run left a
-// sentinel naming its backup, and nothing has since claimed the data directory,
-// the backup is moved back. Anything more ambiguous than that is refused and
-// left untouched for a human, because guessing here is how a vault gets lost.
-func clearStaleIsolation(root string) error {
-	data, sentinel := dataPaths(root)
-	raw, err := os.ReadFile(sentinel)
-	if errors.Is(err, os.ErrNotExist) {
-		return nil
-	}
-	if err != nil {
-		return fmt.Errorf("read isolation sentinel: %w", err)
-	}
-	backup := strings.TrimSpace(string(raw))
-	if backup == "" {
-		return fmt.Errorf("isolation sentinel %s is empty; resolve by hand", sentinel)
-	}
-	_, berr := os.Stat(backup)
-	_, derr := os.Stat(data)
-	switch {
-	case berr != nil:
-		return fmt.Errorf("isolation sentinel names %s, which does not exist; resolve by hand", backup)
-	case derr == nil:
-		return fmt.Errorf("a previous run left its backup at %s while a data directory also exists at %s; move the backup into place by hand — this harness never deletes backups", backup, data)
-	default:
-		if err := os.Rename(backup, data); err != nil {
-			return fmt.Errorf("restore stale backup %s: %w", backup, err)
-		}
-		os.Remove(sentinel)
-		fmt.Fprintf(os.Stderr, "e2e-ai: restored %s from an interrupted previous run\n", data)
-		return nil
-	}
-}
-
-// isolateData moves the developer's data directory aside and returns the
-// restore. The backup is never read or deleted by anything here; the only tree
-// removed is the one this run created (throwaway vault, fake credentials).
-func isolateData(root string) (func() error, error) {
-	data, sentinel := dataPaths(root)
-	if _, err := os.Stat(data); err != nil {
-		return func() error { return nil }, nil
-	}
-	backup := fmt.Sprintf("%s.e2e-backup-%s", data, time.Now().UTC().Format("20060102T150405Z"))
-	if err := os.Rename(data, backup); err != nil {
-		return nil, fmt.Errorf("rename %s aside: %w", data, err)
-	}
-	if err := os.WriteFile(sentinel, []byte(backup), 0o600); err != nil {
-		fmt.Fprintf(os.Stderr, "e2e-ai: warning: cannot write isolation sentinel: %v\n", err)
-	}
-	return func() error {
-		if err := removeTreeRetry(data); err != nil {
-			return fmt.Errorf("remove the run's data dir %s: %w (backup still at %s)", data, err, backup)
-		}
-		if err := renameRetry(backup, data); err != nil {
-			return fmt.Errorf("restore %s from %s: %w (backup preserved at %s)", data, backup, err, backup)
-		}
-		if err := os.Remove(sentinel); err != nil && !errors.Is(err, os.ErrNotExist) {
-			fmt.Fprintf(os.Stderr, "e2e-ai: warning: remove isolation sentinel: %v\n", err)
-		}
-		return nil
-	}, nil
-}
-
-// Windows lets a file handle linger a moment after the process tree is killed;
-// both renames retry briefly rather than declaring a restorable state lost.
-func renameRetry(from, to string) error {
-	var last error
-	for i := 0; i < 40; i++ {
-		if err := os.Rename(from, to); err == nil {
-			return nil
-		} else {
-			last = err
-		}
-		time.Sleep(250 * time.Millisecond)
-	}
-	return last
-}
-
-func removeTreeRetry(path string) error {
-	if _, err := os.Stat(path); err != nil {
-		return nil
-	}
-	var last error
-	for i := 0; i < 40; i++ {
-		if err := os.RemoveAll(path); err == nil {
-			return nil
-		} else {
-			last = err
-		}
-		time.Sleep(250 * time.Millisecond)
-	}
-	return last
 }
