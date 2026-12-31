@@ -80,6 +80,22 @@ export function applyAIChatEvent(ev: AIChatEvent | null | undefined): void {
   });
 }
 
+/**
+ * Closes a turn the store still has open once its send RPC has settled. The backend emits `done`
+ * before its Send returns, so a transcript still running after the call resolved missed that event
+ * - and nothing else will close it, leaving the panel shut to the next message. The RPC settling
+ * *means* the turn is over, so the terminal transition runs through the same reducer rather than
+ * inventing a second close path.
+ */
+export function endStaleAIChat(chatId: string): void {
+  if (!chatId) return;
+  aiTranscripts.update((all) => {
+    const current = all[chatId];
+    if (!current || !current.turnRunning) return all;
+    return { ...all, [chatId]: applyAIEvent(current, { chatId, kind: 'done' }) };
+  });
+}
+
 /** Forgets one chat's rendered rows. Called when New chat replaces the id, never on panel unmount - the transcript is what survives the collapse. */
 export function dropAITranscript(chatId: string): void {
   aiTranscripts.update((all) => {
