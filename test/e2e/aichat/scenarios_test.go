@@ -7,10 +7,12 @@
 //
 // Why the assertions sit on the event stream and not on the transcript store:
 // the store lives in the webview and is not readable over IPC, and the terminal
-// events are exactly what clears the panel's busy flag. A stream that carries
-// start → growing thinking → growing answerDraft → answer → done is what a
-// person using the panel gets; asserting anything else here would test the
-// harness instead of the product.
+// events are exactly what clears the panel's busy flag. A turn that carries
+// start, accumulated-text thinking and answerDraft events, the full answer,
+// and done is what a person using the panel gets. Arrival ORDER is not
+// asserted anywhere: `wails dev` fans events out from a goroutine per client
+// per message, so frame order is not guaranteed over this channel - pinning
+// it tested the fan-out, not the product.
 package aichat
 
 import (
@@ -31,11 +33,11 @@ func TestOpenAIReasoningStream(t *testing.T) {
 	events := runTurn(t, "e2e-openai-1", "How many words is that?")
 	assertTurnShape(t, events, openaiFullText)
 
-	// ≥2 growing `thinking` events: each detail is a prefix extension of the
-	// previous one, so a renderer that replaces its live row per event converges
-	// on the full text no matter which events it skipped.
-	growing(t, events, "thinking")
-	growing(t, events, "answerDraft")
+	// ≥2 `thinking` events, each carrying the whole accumulated text and the
+	// flush carrying it final - see liveEvents for why the assertion is
+	// order-independent and what it kills.
+	liveEvents(t, events, "thinking", strings.Join(openaiThinking, ""))
+	liveEvents(t, events, "answerDraft", openaiFullText)
 
 	requests := provider.requests(modeOpenAI)
 	if len(requests) != 1 {
@@ -58,8 +60,8 @@ func TestAnthropicAdaptiveThinking(t *testing.T) {
 
 	events := runTurn(t, "e2e-ant-1", "How many words is that?")
 	assertTurnShape(t, events, antFullText)
-	growing(t, events, "thinking")
-	growing(t, events, "answerDraft")
+	liveEvents(t, events, "thinking", strings.Join(antThinkingFragments, ""))
+	liveEvents(t, events, "answerDraft", antFullText)
 
 	requests := provider.requests(modeAntThink)
 	if len(requests) < 1 {
@@ -115,8 +117,8 @@ func TestRejectThinkingDegradationMemo(t *testing.T) {
 	// Second send: the memo applies to the whole chat settings, so the very
 	// first request of this send already omits thinking — no repeated 400 pair.
 	events2 := runTurn(t, "e2e-rej-1", "Say it again.")
-	if kinds := kindsOf(events2); kinds[len(kinds)-1] != "done" {
-		t.Fatalf("second send did not end with done: kinds = %v", kinds)
+	if !contains(kindsOf(events2), "done") {
+		t.Fatalf("second send produced no done event: kinds = %v", kindsOf(events2))
 	}
 	requests = provider.requests(modeAntReject)
 	if len(requests) != 3 {
@@ -127,9 +129,27 @@ func TestRejectThinkingDegradationMemo(t *testing.T) {
 	}
 }
 
-// growing asserts the live-event invariant the renderer depends on: at least two
-// events of the kind, each detail a strict prefix extension of the previous.
-func growing(t *testing.T, events []aiEvent, kind string) []string {
+// dumpWindow prints the whole turn on a stream failure: a chain break is
+// usually a second emitter or a stray event, and only the full sequence shows it.
+func dumpWindow(t *testing.T, events []aiEvent) {
+	t.Helper()
+	t.Errorf("full event window for this turn:")
+	for j, e := range events {
+		t.Errorf("  [%d] chat=%s kind=%s detail=%q", j, e.ChatID, e.Kind, e.Detail)
+	}
+}
+
+// liveEvents pins the live-row invariant the renderer converges on, WITHOUT
+// assuming arrival order: `wails dev` broadcasts each event from a goroutine
+// spawned per client per message (v2.17.2 devserver.go broadcast), so two
+// frames can reach this client in either order - asserting the sequence tested
+// the fan-out, not the product, and flaked on it. The order-independent form
+// of replace semantics: every event's detail is the whole text accumulated so
+// far (a non-empty prefix of the final text, never a mid-stream fragment), at
+// least two events went out, and the flush after the turn carried the full
+// text. A renderer that replaces its live row per event converges on the full
+// text no matter which events it saw in which order.
+func liveEvents(t *testing.T, events []aiEvent, kind, fullText string) []string {
 	t.Helper()
 	var details []string
 	for _, e := range events {
@@ -138,34 +158,45 @@ func growing(t *testing.T, events []aiEvent, kind string) []string {
 		}
 	}
 	if len(details) < 2 {
+		dumpWindow(t, events)
 		t.Fatalf("saw %d %q events, want at least 2 (first emit + flush at least)", len(details), kind)
 	}
-	for i := 1; i < len(details); i++ {
-		if !strings.HasPrefix(details[i], details[i-1]) || len(details[i]) <= len(details[i-1]) {
-			t.Fatalf("%q event %d is not a longer prefix extension of event %d: %q then %q", kind, i, i-1, details[i-1], details[i])
+	sawFull := false
+	for i, d := range details {
+		if d == "" || !strings.HasPrefix(fullText, d) {
+			dumpWindow(t, events)
+			t.Fatalf("%q event %d detail = %q, want the whole text accumulated so far: every live event must be a non-empty prefix of %q, not a fragment", kind, i, d, fullText)
 		}
+		if d == fullText {
+			sawFull = true
+		}
+	}
+	if !sawFull {
+		dumpWindow(t, events)
+		t.Fatalf("no %q event carried the full text %q: the post-turn flush is what guarantees the last chunk lands", kind, fullText)
 	}
 	return details
 }
 
-// assertTurnShape pins the frame every turn must have: start first, done last,
-// exactly one final answer carrying the full text, and no error event.
+// assertTurnShape pins the frame every turn must contain: exactly one start,
+// exactly one done (it is what clears the panel), exactly one final answer
+// carrying the full text, and no error event. No position is asserted - frame
+// order over the dev broadcast is not guaranteed (see liveEvents), and
+// ordering is not part of the product contract.
 func assertTurnShape(t *testing.T, events []aiEvent, fullText string) {
 	t.Helper()
-	kinds := kindsOf(events)
-	if len(kinds) == 0 {
+	if len(events) == 0 {
 		t.Fatal("the send produced no events at all")
 	}
-	if kinds[0] != "start" {
-		t.Errorf("first event = %q, want start", kinds[0])
-	}
-	if kinds[len(kinds)-1] != "done" {
-		t.Errorf("last event = %q, want done (it is what clears the panel)", kinds[len(kinds)-1])
-	}
-	answers := 0
+	starts, dones, answers := 0, 0, 0
 	for _, e := range events {
 		switch e.Kind {
+		case "start":
+			starts++
+		case "done":
+			dones++
 		case "error":
+			dumpWindow(t, events)
 			t.Fatalf("turn carried an error event: %q", e.Detail)
 		case "answer":
 			answers++
@@ -173,6 +204,12 @@ func assertTurnShape(t *testing.T, events []aiEvent, fullText string) {
 				t.Errorf("answer detail = %q, want the provider text %q", e.Detail, fullText)
 			}
 		}
+	}
+	if starts != 1 {
+		t.Errorf("saw %d start events, want exactly 1", starts)
+	}
+	if dones != 1 {
+		t.Errorf("saw %d done events, want exactly 1 (it is what clears the panel)", dones)
 	}
 	if answers != 1 {
 		t.Errorf("saw %d answer events, want exactly 1", answers)
