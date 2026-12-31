@@ -7,6 +7,7 @@ import type { RuntimeGateway } from '../backend/gateway';
 import { subscribeToEvents } from './subscribe';
 import { aiTranscripts, dropAITranscript, ensureAIChatId, startNewAIChat } from '../stores/aiChatState';
 import { aiHomeOpen, handoverAIHomeTo } from '../stores/aiHomeState';
+import { aiChatMode } from '../stores/aiChatMode';
 import { pendingAIConfirms, enqueueAIConfirm, type AIConfirmQuestion } from '../stores/aiConfirmState';
 import type { AIChatEvent } from '../lib/ai/chatState';
 import { get } from 'svelte/store';
@@ -93,8 +94,10 @@ function run() {
   dropAITranscript('ai-s2-other');
   assert(transcript('ai-s2-other') === undefined, 'a replaced chat releases its transcript');
 
-  // The chat id is per session, not per mount: collapsing the panel to use the file manager and
-  // coming back must land in the same conversation, and only New chat starts a different one.
+  // Per-session mode: the chat id is per session, not per mount - collapsing the panel to use
+  // the file manager and coming back must land in the same conversation, and only New chat
+  // starts a different one. Follow mode (the default) is pinned after the handover block.
+  aiChatMode.set('per-session');
   const first = ensureAIChatId('s-9');
   assert(ensureAIChatId('s-9') === first, 'a remounted panel gets the same id back');
   assert(ensureAIChatId('s-10') !== first, 'each session has its own id');
@@ -120,6 +123,19 @@ function run() {
   assert(ensureAIChatId('s-11') === home, 'the session window adopts the home chat id');
   assert(!!transcript(home), 'the conversation continues under the same id');
   assert(handoverAIHomeTo('s-12') === false, 'no later session takes the chat a second time');
+
+  // Follow mode (the default): one conversation per window. Every session and the home dock
+  // door read the same chat, and New chat replaces it for the whole window.
+  aiChatMode.set('follow');
+  const windowChat = ensureAIChatId('s-21');
+  assert(ensureAIChatId('s-22') === windowChat, 'follow mode: every session gets the one window chat');
+  assert(ensureAIChatId('') === windowChat, 'and the window-less dock door reads that same chat');
+  const freshWindow = startNewAIChat('s-21');
+  assert(freshWindow !== windowChat, 'follow New chat mints a fresh window chat');
+  assert(
+    ensureAIChatId('s-22') === freshWindow,
+    'the fresh chat replaces the old one for every session, not just the one that asked',
+  );
 
   console.log('aiEvents.test.ts passed');
 }

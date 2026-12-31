@@ -64,7 +64,7 @@
     "test:agent-confirm": "tsx src/events/agentConfirm.test.ts",
     "test:ai-chat": "tsx src/lib/ai/chatState.test.ts && tsx src/lib/ai/chatDates.test.ts && tsx src/lib/ai/stoplist.test.ts && tsx src/lib/ai/aiHomeWidth.test.ts && tsx src/lib/ai/aiPanelMarkup.test.ts && tsx src/lib/ai/sendGuard.test.ts",
     "test:ai-chat-state": "tsx src/stores/aiChatState.test.ts",
-    "test:ai-chat-mode": "tsx src/stores/aiChatMode.test.ts",
+    "test:ai-chat-mode": "tsx src/stores/aiChatMode.test.ts && tsx src/stores/aiPanelState.test.ts",
     "test:api-ai": "tsx src/api/ai.test.ts",
     "test:events-ai": "tsx src/events/aiEvents.test.ts",
     "test:actions-ai": "tsx src/actions/aiActions.test.ts",

@@ -10,6 +10,7 @@ import {
   type AIChatState,
   type AIRow,
 } from '../lib/ai/chatState';
+import { aiChatMode } from './aiChatMode';
 
 export const aiTranscripts = writable<Record<string, AIChatState>>({});
 
@@ -27,14 +28,48 @@ function mintChatId(sessionId: string): string {
   return `ai-${sessionId}-${Math.random().toString(36).slice(2, 8)}`;
 }
 
-/** The chat id for one session, minted the first time the panel opens for it. */
+// Follow mode keeps exactly one chat per window, under the '' key - the same key the
+// window-less home door already mints under, which is what lets the conversation move
+// between sessions without ever changing identity.
+function bindingKey(sessionId: string): string {
+  return get(aiChatMode) === 'follow' ? '' : sessionId;
+}
+
+/** The chat id for one session, minted the first time the panel opens for it; one chat per window in follow mode. */
 export function ensureAIChatId(sessionId: string): string {
+  const key = bindingKey(sessionId);
   const all = get(aiChatIds);
-  const existing = all[sessionId];
+  const existing = all[key];
   if (existing) return existing;
-  const id = mintChatId(sessionId);
-  aiChatIds.set({ ...all, [sessionId]: id });
+  const id = mintChatId(key);
+  aiChatIds.set({ ...all, [key]: id });
   return id;
+}
+
+/** The id one session currently renders, or '' when it has none - without minting. */
+export function aiChatIdForSession(sessionId: string): string {
+  return get(aiChatIds)[bindingKey(sessionId)] ?? '';
+}
+
+/**
+ * Moves a session's binding to a replacement sessionId, the shape auto-reconnect gives the
+ * same connection. Per-session mode only: in follow mode the identity lives under '' and
+ * outlives sessions on its own. The transcript is keyed by chatId, so the rows never move -
+ * only the door pointing at them does.
+ */
+export function rehomeAIChatBinding(oldSessionId: string, newSessionId: string): void {
+  if (get(aiChatMode) === 'follow') return;
+  const all = get(aiChatIds);
+  const bound = all[oldSessionId];
+  if (!bound) return;
+  const next = { ...all, [newSessionId]: bound };
+  delete next[oldSessionId];
+  aiChatIds.set(next);
+}
+
+/** A snapshot of the session→chat map, for the attachment planner to reason over. */
+export function currentAIChatBindings(): Record<string, string> {
+  return { ...get(aiChatIds) };
 }
 
 /**
@@ -43,10 +78,11 @@ export function ensureAIChatId(sessionId: string): string {
  * file - New chat clears the panel, it does not delete the saved conversation.
  */
 export function startNewAIChat(sessionId: string): string {
+  const key = bindingKey(sessionId);
   const all = get(aiChatIds);
-  const previous = all[sessionId];
-  const id = mintChatId(sessionId);
-  aiChatIds.set({ ...all, [sessionId]: id });
+  const previous = all[key];
+  const id = mintChatId(key);
+  aiChatIds.set({ ...all, [key]: id });
   if (previous) dropAITranscript(previous);
   return id;
 }
