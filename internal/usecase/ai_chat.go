@@ -13,17 +13,21 @@ import (
 
 // aiMaxTurns bounds the model round-trips one user message may spend. A model stuck on a tool
 // that keeps failing loops forever, and every lap is a billed provider call and a growing
-// transcript, so the cap has to end the send rather than merely describe the loop.
-const aiMaxTurns = 16
+// transcript, so the cap has to end the send rather than merely describe the loop. It sits at
+// 24 rather than lower because a real investigation - list, open, probe, read, cross-check -
+// legitimately walks twenty batches before it answers, and an early cap stopped finished work
+// mid-task more often than it stopped a runaway loop.
+const aiMaxTurns = 24
 
 // aiTurnTimeout bounds one provider call. The HTTP transport deliberately times only connection
 // setup - a streamed answer must be allowed to run longer than a handshake - so without a deadline
 // here a stream that trickles bytes forever would keep a chat tab waiting forever.
 const aiTurnTimeout = 2 * time.Minute
 
-// errAITurnLimit ends a Send whose model never stopped asking for tools. The error event already
-// carries the words the user sees; the sentinel lets the caller log which send stopped and why.
-var errAITurnLimit = errors.New("AI chat reached its per-message turn limit")
+// ErrAITurnLimit ends a Send whose model never stopped asking for tools. The presentation layer
+// maps it, and the error event carries its text so the transcript line and the RPC failure name
+// the same stop; the sentinel is exported for exactly that mapping table.
+var ErrAITurnLimit = errors.New("AI chat reached its per-message turn limit")
 
 // ErrAIChatBusy refuses a second Send on a chat that already has one running. Two sends on one
 // chat would interleave appends to the same history and orphan the first send's cancel slot, so
@@ -195,8 +199,11 @@ func (s *AIChatService) runLoop(ctx context.Context, chatID string, o domain.AIO
 		}
 		lastFailures = failures
 	}
-	s.emitEvent(chatID, domain.AIEventError, "", "turn limit reached", nil)
-	return fmt.Errorf("%w (%d turns): refusing to keep looping for one message", errAITurnLimit, aiMaxTurns)
+	// The detail carries the sentinel text because the presentation mapping matches on it, and
+	// the step count because "it stopped" is only actionable once the user knows it stopped on
+	// its budget rather than on an error.
+	s.emitEvent(chatID, domain.AIEventError, "", fmt.Sprintf("%s: turn limit reached at %d steps", ErrAITurnLimit.Error(), aiMaxTurns), nil)
+	return fmt.Errorf("%w (%d turns): refusing to keep looping for one message", ErrAITurnLimit, aiMaxTurns)
 }
 
 // askModel sends one turn. The nudge, when non-empty, is appended to this request only and never

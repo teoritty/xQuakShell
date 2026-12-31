@@ -2,12 +2,13 @@
      the confirmations raised for this session. The transcript and the composer render what they are
      given and know nothing about the backend. -->
 <script lang="ts">
-  import { createEventDispatcher } from 'svelte';
+  import { createEventDispatcher, onDestroy } from 'svelte';
   import { t } from '../../i18n/messages';
   import { FolderOpen, History, Loader2, MessageSquarePlus, Sparkles, X } from 'lucide-svelte';
   import { aiTranscripts, ensureAIChatId, startNewAIChat } from '../../stores/aiChatState';
   import { pendingAIConfirms } from '../../stores/aiConfirmState';
   import { emptyAIChatState, type AIHistoryMessage } from './chatState';
+  import { createSendGuard } from './sendGuard';
   import {
     answerAIConfirm,
     cancelAIChat,
@@ -46,17 +47,52 @@
   $: questions = $pendingAIConfirms.filter((q) => q.sessionId === sessionId);
 
   let composerError = '';
-  // True from the click until the send returns. The backend's own `start` event is what usually
-  // opens the turn, but it arrives after the call is already running, and in that gap a second
-  // click would only be refused by the chat being busy.
+  // True from the click until the backend's event stream takes the turn over - which it does at
+  // the first event, a beat after the RPC starts, and a second click in that gap would otherwise
+  // queue onto a chat about to be busy. It deliberately does NOT wait for the RPC to return:
+  // that promise can stop resolving entirely when the Go call dies in a panic Wails swallows
+  // without completing the callback, and a busy flag waiting on it would spin "thinking" over a
+  // dead turn with Stop unable to clear it. The guard steps down on the first event for this
+  // chat, or on timeout if the backend never speaks at all (see sendGuard.ts).
   let sending = false;
+  let sendingChatId = '';
+  const sendGuard = createSendGuard(() => {
+    sending = false;
+  });
+
+  // From the first event onward, `chat.turnRunning` is the authoritative busy flag; the guard
+  // must not stand behind it. Observing the store is how the handover is noticed.
+  const stopTranscriptWatch = aiTranscripts.subscribe((all) => {
+    if (sendingChatId) sendGuard.observe(all[sendingChatId]);
+  });
+  onDestroy(stopTranscriptWatch);
+
   let history: AIHistoryMessage[] = [];
+
+  // A send whose RPC settled with the backend never speaking for it was never delivered: the
+  // api layer resolves the fallback without calling anything when the bridge object is missing,
+  // and a panel that only echoes the RPC's own failure would show that silence as success.
+  const CHAT_NOT_DELIVERED = 'the assistant sent nothing back; the chat bridge may be down';
 
   async function onSend(event: CustomEvent<string>) {
     if (sending) return;
     sending = true;
-    composerError = await sendAIChat(chatId, sessionId, event.detail, localRoot);
-    sending = false;
+    sendingChatId = chatId;
+    const baseline = chat.rows.length;
+    try {
+      sendGuard.start(baseline);
+      const failure = await sendAIChat(chatId, sessionId, event.detail, localRoot);
+      // The rows check covers the one case the guard cannot see: events that arrived after
+      // its timeout had already stood the panel down, late but real.
+      const delivered = sendGuard.handedOff || ($aiTranscripts[chatId]?.rows.length ?? 0) > baseline;
+      composerError = failure !== '' ? failure : delivered ? '' : CHAT_NOT_DELIVERED;
+    } finally {
+      // A throw anywhere below start() must never latch the panel busy: if the guard never
+      // armed, no timeout exists to release `sending`, and Stop would have nothing to show.
+      sendGuard.settle();
+      sendingChatId = '';
+      sending = false;
+    }
   }
 
   function onStop() {

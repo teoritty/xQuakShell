@@ -404,8 +404,8 @@ func TestTurnLimitStopsALoopingModel(t *testing.T) {
 	}
 
 	err := h.svc.Send(context.Background(), "c1", chatOrigin(), "loop forever")
-	if !errors.Is(err, errAITurnLimit) {
-		t.Errorf("Send error = %v, want errAITurnLimit", err)
+	if !errors.Is(err, ErrAITurnLimit) {
+		t.Errorf("Send error = %v, want ErrAITurnLimit", err)
 	}
 	if got := h.client.turnCount(); got != aiMaxTurns {
 		t.Errorf("provider turns = %d, want exactly the cap %d", got, aiMaxTurns)
