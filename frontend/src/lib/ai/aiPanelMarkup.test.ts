@@ -167,18 +167,18 @@ assert(
   'the .field box stretches the textarea, or the in-field button no longer hugs the text it guards'
 );
 
-// The thinking cue and the scroll rules. The cue needs the busy flag handed down - nothing inside
-// the transcript can tell a send still awaiting its first token from one that died - and it must be
-// conditional, so it never stacks beside a running tool or a streaming answer. And a message the
-// user just sent has to re-pin the view: reading an old answer when one was asked is the one time
-// staying put is wrong.
+// The honest cue and the scroll rules. The phase is derived once, in AIPanel, from the chat state
+// and the busy flag - two components each guessing where a turn stands is exactly how the stale
+// cue survived - and the transcript only renders what it is handed, conditionally, so the spinner
+// never stacks on top of work already visible. And a message the user just sent has to re-pin the
+// view: reading an old answer when one was asked is the one time staying put is wrong.
 assert(
-  /<ChatTranscript[^>]*busy=\{/.test(panel),
-  'AIPanel hands the transcript the busy flag; the cue is otherwise blind'
+  /<ChatTranscript[^>]*phase=\{/.test(panel),
+  'AIPanel hands the transcript the turn phase; the cue is derived in exactly one place'
 );
 assert(
-  /role="status"/.test(transcript) && /\{#if thinking\(\)\}/.test(transcript),
-  'the transcript gates a live-region thinking cue on a condition'
+  /role="status"/.test(transcript) && /\{#if phase\}/.test(transcript) && !/function thinking\(\)/.test(transcript),
+  'the transcript renders the handed-down phase as a live region and no longer guesses the turn state itself'
 );
 assert(
   /lastUserSeq\s*=\s*last\.seq/.test(transcript) && /follow\s*=\s*true/.test(transcript),
@@ -196,5 +196,20 @@ assert(
   'ChatTranscript centers a two-line empty state (title + hint), not a top-pinned paragraph'
 );
 assert(!/class="empty"/.test(transcript), 'the old top-pinned .empty paragraph is gone');
+
+// ThinkingRow - the model's visible deliberation. While live it is a status announcement for
+// assistive tech (role="status"); once complete it collapses behind a button whose purpose only
+// aria-label spells out, because "Thought" over an icon reads as decoration to a screen reader.
+const thinkingRow = stripComments(readFileSync(join(HERE, 'ThinkingRow.svelte'), 'utf8'));
+assert(/role="status"/.test(thinkingRow), 'lib/ai/ThinkingRow.svelte announces its live state with role="status"');
+assert(/aria-label=\{/.test(thinkingRow), 'the thinking toggle button carries an aria-label');
+
+// The watchdog layer: when the send RPC settles, a transcript still reporting a running turn has
+// missed its terminal event and nothing else will close it. The panel has to close it locally -
+// without this, one lost `done` shuts the chat to the next message until restart.
+assert(
+  /endStaleAIChat\(chatId\)/.test(panel),
+  'AIPanel closes a stale running turn when its send RPC has settled'
+);
 
 console.log('aiPanelMarkup.test.ts passed');

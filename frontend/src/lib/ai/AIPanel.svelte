@@ -5,9 +5,9 @@
   import { createEventDispatcher, onDestroy } from 'svelte';
   import { t } from '../../i18n/messages';
   import { FolderOpen, History, Loader2, MessageSquarePlus, Sparkles, X } from 'lucide-svelte';
-  import { aiTranscripts, ensureAIChatId, startNewAIChat } from '../../stores/aiChatState';
+  import { aiTranscripts, ensureAIChatId, endStaleAIChat, startNewAIChat } from '../../stores/aiChatState';
   import { pendingAIConfirms } from '../../stores/aiConfirmState';
-  import { emptyAIChatState, type AIHistoryMessage } from './chatState';
+  import { aiTurnPhase, emptyAIChatState, type AIHistoryMessage } from './chatState';
   import { createSendGuard } from './sendGuard';
   import {
     answerAIConfirm,
@@ -92,6 +92,10 @@
       sendGuard.settle();
       sendingChatId = '';
       sending = false;
+      // The watchdog: this RPC settling means the backend send is over, so a transcript still
+      // reporting a running turn has missed its terminal event - and no further events will
+      // arrive to close it. Without this the panel stays shut to the next message.
+      if ($aiTranscripts[chatId]?.turnRunning) endStaleAIChat(chatId);
     }
   }
 
@@ -214,7 +218,7 @@
   {#if historyOpen}
     <ChatHistory {chats} error={historyError} busy={restoring} on:restore={onRestore} />
   {:else}
-    <ChatTranscript rows={chat.rows} {history} busy={chat.turnRunning || sending} on:expand={onExpand} />
+    <ChatTranscript rows={chat.rows} {history} phase={aiTurnPhase(chat, chat.turnRunning || sending)} on:expand={onExpand} />
 
     {#each questions as question (question.requestId)}
       <AIConfirmPrompt {question} on:answer={onAnswer} />
