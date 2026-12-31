@@ -1,8 +1,12 @@
-<!-- One model call's reasoning summary as the reader sees it. While live it streams expanded and
-     announces itself as a status region; once finalized it collapses behind a header, because a
-     summary of someone else's deliberation is not worth its vertical height on every turn - but it
-     stays one click away, the way finished tool rows are. The row carries no knowledge of the
-     stream: chatState.ts decided the status, and the parent holds the open/closed state. -->
+<!-- One model call's reasoning summary as the reader sees it. While live it streams expanded, and
+     only the one-line cue is the status region: role="status" re-announces its whole text on every
+     change, and the streaming body changes every couple hundred milliseconds, so a status region
+     around it would be an announcement storm for a screen reader. The body is aria-hidden while it
+     streams and readable on demand once the row finalizes. Once finalized it collapses behind a
+     header, because a summary of someone else's deliberation is not worth its vertical height on
+     every turn - but it stays one click away, the way finished tool rows are. The row carries no
+     knowledge of the stream: chatState.ts decided the status, and the parent holds the open/closed
+     state. -->
 <script lang="ts">
   import { createEventDispatcher } from 'svelte';
   import { t } from '../../i18n/messages';
@@ -18,12 +22,12 @@
 
 <div class="thought">
   {#if row.status === 'running'}
-    <div class="live" role="status">
+    <div class="live">
       <span class="head">
         <span class="state" aria-hidden="true"><Brain size={12} /></span>
-        <span class="label cue">{$t('ai.panel.thinking')}</span>
+        <span class="label cue" role="status">{$t('ai.panel.thinking')}</span>
       </span>
-      <div class="body">
+      <div class="body" aria-hidden="true">
         <Markdown text={row.detail} />
       </div>
     </div>

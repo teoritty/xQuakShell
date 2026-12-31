@@ -197,11 +197,25 @@ assert(
 );
 assert(!/class="empty"/.test(transcript), 'the old top-pinned .empty paragraph is gone');
 
-// ThinkingRow - the model's visible deliberation. While live it is a status announcement for
-// assistive tech (role="status"); once complete it collapses behind a button whose purpose only
-// aria-label spells out, because "Thought" over an icon reads as decoration to a screen reader.
+// ThinkingRow - the model's visible deliberation. While live the one-line cue is the status
+// region; the streaming body is aria-hidden, because role="status" re-announces its whole text on
+// every change and a live thinking row changes every couple hundred milliseconds - an
+// announcement storm. The summary is readable on demand once the row finalizes. The finalized
+// toggle's purpose only aria-label spells out, because "Thought" over an icon reads as decoration
+// to a screen reader.
 const thinkingRow = stripComments(readFileSync(join(HERE, 'ThinkingRow.svelte'), 'utf8'));
-assert(/role="status"/.test(thinkingRow), 'lib/ai/ThinkingRow.svelte announces its live state with role="status"');
+assert(
+  !/<div class="live" role="status">/.test(thinkingRow),
+  'the live thinking region is not itself role="status": that node is what streams'
+);
+assert(
+  /class="label cue" role="status"/.test(thinkingRow),
+  'the thinking cue label is the status region, so assistive tech hears the phase, not the deltas'
+);
+assert(
+  /class="body" aria-hidden="true"/.test(thinkingRow),
+  'the streaming thinking body is hidden from assistive tech while it streams'
+);
 assert(/aria-label=\{/.test(thinkingRow), 'the thinking toggle button carries an aria-label');
 
 // The watchdog layer: when the send RPC settles, a transcript still reporting a running turn has
