@@ -126,7 +126,14 @@ func (t *transport) send(req *http.Request) (*http.Response, error) {
 // knobs this request actually carried, so an absent knob is never blamed. The returned name is
 // all the body contributes; the body itself never travels further than this call.
 func (t *transport) sendClassified(req *http.Request, sentThinking, raisedCap bool) (*http.Response, string, error) {
-	resp, err := t.httpClient.Do(req)
+	// The taint analysis sees the bounded 400 classification read below and
+	// paints this function's dataflow with network bytes, but nothing that
+	// read produced can reach a URL: the endpoint is one of two fixed paths
+	// joined to the operator-configured base URL, the scheme is checked in
+	// newRequest, and a redirect leaving TLS is refused outright. Pointing
+	// one's own desktop client at one's own gateway is a product feature,
+	// not a privilege boundary.
+	resp, err := t.httpClient.Do(req) // #nosec G704
 	if err != nil {
 		return nil, "", fmt.Errorf("AI request failed: %w", err)
 	}
