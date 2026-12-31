@@ -265,8 +265,14 @@ func argsOrEmpty(raw string) string {
 
 // streamState is what a dialect accumulates while it reads its event stream.
 type streamState struct {
-	text  strings.Builder
-	calls *callFragments
+	text strings.Builder
+	// thinking accumulates displayable reasoning (an OpenAI-compatible
+	// reasoning_content or an Anthropic thinking summary) apart from text:
+	// folding it into Text would hand the model's own answer a paragraph it
+	// never wrote, and the transcript renders the two as different rows.
+	thinking  strings.Builder
+	truncated bool
+	calls     *callFragments
 }
 
 func newStreamState() *streamState {
@@ -274,16 +280,22 @@ func newStreamState() *streamState {
 }
 
 // checkSize applies the same budget to a stream that readCapped applies to a single body, checked
-// after every event so a stream that never ends still stops.
+// after every event so a stream that never ends still stops. Reasoning counts toward the budget:
+// it is output the provider wrote, and a runaway reasoner must hit the cap exactly like a runaway
+// answer.
 func (s *streamState) checkSize() error {
-	if s.text.Len()+s.calls.argsLen() > maxResponseBytes {
+	if s.text.Len()+s.thinking.Len()+s.calls.argsLen() > maxResponseBytes {
 		return fmt.Errorf("%w: streamed reply larger than %d bytes", ErrResponseTooLarge, maxResponseBytes)
 	}
 	return nil
 }
 
 func (s *streamState) result() domain.AITurnResult {
-	return domain.AITurnResult{Text: s.text.String(), Calls: s.calls.calls()}
+	res := domain.AITurnResult{Text: s.text.String(), Calls: s.calls.calls(), Truncated: s.truncated}
+	if s.thinking.Len() > 0 {
+		res.Thinking = []domain.AIThinkingBlock{{Type: "thinking", Text: s.thinking.String()}}
+	}
+	return res
 }
 
 // joinEndpoint appends a dialect's path to the base URL from settings. Trailing slashes are what
