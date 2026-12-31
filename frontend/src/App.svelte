@@ -125,10 +125,6 @@
     initPluginContributionEvents();
     initPluginViewMessageEvents();
     void refreshPluginContributions();
-    if ($vaultUnlocked) {
-      loadHotkeysFromSettings();
-      void applyAppearanceSettings();
-    }
 
     document.addEventListener('click', reportActivity);
     document.addEventListener('keydown', reportActivity);
@@ -219,6 +215,8 @@
     (a, b) => (a.priority ?? 0) - (b.priority ?? 0)
   );
 
+  // Svelte runs every reactive block once at component init, so an already-unlocked vault at
+  // mount is handled here as well - onMount used to repeat these two calls for exactly that case.
   $: if ($vaultUnlocked) {
     loadHotkeysFromSettings();
     void applyAppearanceSettings();
