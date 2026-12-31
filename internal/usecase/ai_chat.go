@@ -187,7 +187,7 @@ func (s *AIChatService) runLoop(ctx context.Context, chatID string, o domain.AIO
 			return fmt.Errorf("AI turn: %w", err)
 		}
 		if len(res.Calls) == 0 {
-			return s.finishAnswer(chatID, res.Text)
+			return s.finishAnswer(chatID, res.Text, res.Truncated)
 		}
 		// The prose beside a tool call is the agent's running commentary - what it is about to
 		// check, and after a failure what went wrong and what it will try instead. The asking
@@ -198,8 +198,10 @@ func (s *AIChatService) runLoop(ctx context.Context, chatID string, o domain.AIO
 		}
 		// The asking turn is stored with its calls, not flattened to its prose: the next request
 		// replays this history, and a tool result whose asking turn is missing is an orphan the
-		// provider rejects - which would kill the chat on its second step.
-		s.appendHistory(chatID, domain.AIMessage{Role: "assistant", Content: res.Text, ToolCalls: res.Calls})
+		// provider rejects - which would kill the chat on its second step. Its thinking blocks
+		// ride along in memory only: the replay has to send a signed block back byte-identical,
+		// and messagesToHistory drops them, so nothing of the reasoning reaches the history file.
+		s.appendHistory(chatID, domain.AIMessage{Role: "assistant", Content: res.Text, ToolCalls: res.Calls, ThinkingBlocks: res.Thinking})
 		failures, err := s.runCalls(ctx, chatID, o, res.Calls)
 		if err != nil {
 			return err
@@ -233,7 +235,14 @@ func (s *AIChatService) askModel(ctx context.Context, creds domain.AICreds, clie
 		Tools:           AIToolDefs(),
 		DisableThinking: wasDegraded == "thinking",
 	}
+	// A sink per model call: the live thinking and draft rows describe this call, and carry the
+	// text accumulated so far rather than fragments (streamSink). flush runs on the error path
+	// too, so reasoning that streamed out before a failure or a stop still reaches the panel.
+	sink := newStreamSink(chatID, s.emit, time.Now)
+	req.OnDelta = sink.delta
+	req.OnThinking = sink.thinking
 	res, err := client.Turn(turnCtx, req)
+	sink.flush()
 	if err != nil {
 		return res, err
 	}
@@ -335,10 +344,16 @@ func (s *AIChatService) fillCancelledCalls(chatID string, skipped []domain.AIToo
 	}
 }
 
-func (s *AIChatService) finishAnswer(chatID, text string) error {
+func (s *AIChatService) finishAnswer(chatID, text string, truncated bool) error {
 	answer := domain.AIMessage{Role: "assistant", Content: text}
 	s.appendHistory(chatID, answer)
 	s.emitEvent(chatID, domain.AIEventAnswer, "", text, &answer)
+	if truncated {
+		// Between the answer and done so the renderer can attach the notice to the row it cuts,
+		// and deliberately not an error: the turn completed as far as the provider's output limit
+		// allowed (see domain.AIEventTruncated).
+		s.emitEvent(chatID, domain.AIEventTruncated, "", "", nil)
+	}
 	s.emitEvent(chatID, domain.AIEventDone, "", "", nil)
 	return nil
 }
@@ -399,12 +414,8 @@ func (s *AIChatService) emitEvent(chatID, kind, tool, detail string, msg *domain
 // rendered form worth sending.
 const aiEventDetailLimit = 240
 
-// aiEventDetail cuts on runes so a truncation cannot split a UTF-8 sequence and hand the renderer
-// a replacement character where a multibyte character was.
+// aiEventDetail bounds a trace at the tool-row limit; cutRunes explains why the cut is made on
+// runes rather than bytes.
 func aiEventDetail(text string) string {
-	runes := []rune(text)
-	if len(runes) <= aiEventDetailLimit {
-		return text
-	}
-	return string(runes[:aiEventDetailLimit]) + "…"
+	return cutRunes(text, aiEventDetailLimit)
 }
