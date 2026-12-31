@@ -230,10 +230,11 @@ func (s *AIChatService) askModel(ctx context.Context, creds domain.AICreds, clie
 	wasDegraded := s.degraded[key]
 	s.mu.Unlock()
 	req := domain.AITurnRequest{
-		Creds:           creds,
-		Messages:        messages,
-		Tools:           AIToolDefs(),
-		DisableThinking: wasDegraded == "thinking",
+		Creds:            creds,
+		Messages:         messages,
+		Tools:            AIToolDefs(),
+		DisableThinking:  wasDegraded == "thinking",
+		DisableRaisedCap: wasDegraded == "max_tokens",
 	}
 	// A sink per model call: the live thinking and draft rows describe this call, and carry the
 	// text accumulated so far rather than fragments (streamSink). flush runs on the error path

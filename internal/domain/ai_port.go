@@ -94,6 +94,12 @@ type AITurnRequest struct {
 	// for this endpoint and model, so the refusal round-trip is paid once per
 	// conversation rather than once per send.
 	DisableThinking bool
+	// DisableRaisedCap asks the adapter to keep thinking but stop raising the
+	// output cap for it: a gateway that accepted thinking yet refused the
+	// raised cap memoizes that here, so each later model call does not re-take
+	// the refused request the way DisableThinking's memo stopped the thinking
+	// refusal.
+	DisableRaisedCap bool
 }
 
 // AITurnResult is what the model answered: its prose, and the calls it wants executed. A turn with

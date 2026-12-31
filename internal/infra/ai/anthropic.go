@@ -124,7 +124,7 @@ type antRequest struct {
 // blocks — a tool_result with no preceding tool_use in the assistant message before it is an orphan
 // this endpoint refuses, so the calls have to be replayed with their prose, in the order the model
 // produced them.
-func splitMessages(msgs []domain.AIMessage) (string, []antMessage, error) {
+func splitMessages(msgs []domain.AIMessage, replayThinking bool) (string, []antMessage, error) {
 	var system strings.Builder
 	out := make([]antMessage, 0, len(msgs))
 	for _, m := range msgs {
@@ -139,7 +139,7 @@ func splitMessages(msgs []domain.AIMessage) (string, []antMessage, error) {
 				{Type: "tool_result", ToolUseID: m.ToolCallID, Content: m.Content},
 			}})
 		case "assistant":
-			blocks, err := assistantBlocks(m)
+			blocks, err := assistantBlocks(m, replayThinking)
 			if err != nil {
 				return "", nil, err
 			}
@@ -155,17 +155,25 @@ func splitMessages(msgs []domain.AIMessage) (string, []antMessage, error) {
 // prose followed by a tool_use block per call. A call with no arguments still produces a block -
 // this wire wants an empty input object rather than an absent one, and dropping the block would
 // orphan the tool_result that follows it.
-func assistantBlocks(m domain.AIMessage) ([]antBlock, error) {
+func assistantBlocks(m domain.AIMessage, replayThinking bool) ([]antBlock, error) {
 	blocks := make([]antBlock, 0, len(m.ThinkingBlocks)+len(m.ToolCalls)+1)
-	// Thinking blocks replay first: the endpoint validates each block by its signature, and the
-	// signature is checked over exactly the bytes the provider sent. A block that reached this
-	// conversation without its Raw bytes cannot be replayed honestly, and dropping it would make
-	// the tool_result that follows an orphan of stripped reasoning - the request fails instead.
-	for _, tb := range m.ThinkingBlocks {
-		if len(tb.Raw) == 0 {
-			return nil, fmt.Errorf("assistant thinking block has no raw bytes to replay")
+	// A thinking block belongs to the conversation that produced it AND to a
+	// request that asks for thinking: the endpoint validates the signature over
+	// exactly the bytes its provider sent. So blocks replay first, and only
+	// under both conditions. A block with no Raw bytes was not produced by this
+	// dialect at all (this adapter's blocks always carry Raw - a mid-chat
+	// dialect switch is the only way one arrives bare), and a request without
+	// the knob is the shape of an endpoint that refused thinking: neither gets
+	// blocks. Dropping them is the pre-thinking request shape this adapter
+	// shipped before thinking existed - failing the whole conversation instead
+	// would turn a settings change into a permanently broken chat.
+	if replayThinking {
+		for _, tb := range m.ThinkingBlocks {
+			if len(tb.Raw) == 0 {
+				continue
+			}
+			blocks = append(blocks, antBlock{Raw: tb.Raw})
 		}
-		blocks = append(blocks, antBlock{Raw: tb.Raw})
 	}
 	if len(m.ToolCalls) == 0 {
 		return append(blocks, antBlock{Type: "text", Text: m.Content}), nil
@@ -278,7 +286,10 @@ func (c *anthropicClient) turnOnce(ctx context.Context, req domain.AITurnRequest
 	if err != nil {
 		return domain.AITurnResult{}, "", err
 	}
-	system, messages, err := splitMessages(req.Messages)
+	// The knob decision gates the replayed blocks too: an endpoint that refused
+	// thinking is the least likely to accept the blocks it never returned.
+	wantThinking := !req.DisableThinking && degraded != "thinking"
+	system, messages, err := splitMessages(req.Messages, wantThinking)
 	if err != nil {
 		return domain.AITurnResult{}, "", err
 	}
@@ -293,10 +304,9 @@ func (c *anthropicClient) turnOnce(ctx context.Context, req domain.AITurnRequest
 		// burst at the end.
 		Stream: req.OnDelta != nil || req.OnThinking != nil,
 	}
-	wantThinking := !req.DisableThinking && degraded != "thinking"
 	if wantThinking {
 		payload.Thinking = &antThinking{Type: "adaptive", Display: "summarized"}
-		if degraded != "max_tokens" {
+		if degraded != "max_tokens" && !req.DisableRaisedCap {
 			payload.MaxTokens = thinkingMaxTokens
 		}
 	}

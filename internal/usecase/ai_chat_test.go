@@ -892,6 +892,37 @@ func TestServiceRemembersDegradedEndpoint(t *testing.T) {
 	}
 }
 
+// A gateway that accepts thinking but refuses the raised cap must stop paying for
+// it on every later call: the memo maps to DisableRaisedCap, not DisableThinking,
+// because the thinking itself works there.
+func TestServiceRemembersRaisedCapDegradation(t *testing.T) {
+	h := newAIChatHarness(enabledChatSettings())
+	h.client.answers = []domain.AITurnResult{{Text: "ok", Degraded: "max_tokens"}}
+	creds := domain.AICreds{
+		Dialect: domain.AIDialectAnthropic,
+		BaseURL: "https://gateway.example/v1",
+		APIKey:  "sk-test",
+		Model:   "m1",
+	}
+
+	if _, err := h.svc.askModel(context.Background(), creds, h.client, "chat1", ""); err != nil {
+		t.Fatalf("first askModel: %v", err)
+	}
+	if h.client.request(0).DisableThinking || h.client.request(0).DisableRaisedCap {
+		t.Error("first request already degraded, want the full shape until the endpoint refuses the cap")
+	}
+	if _, err := h.svc.askModel(context.Background(), creds, h.client, "chat1", ""); err != nil {
+		t.Fatalf("second askModel: %v", err)
+	}
+	second := h.client.request(1)
+	if !second.DisableRaisedCap {
+		t.Error("second request still raised the refused cap, want the memo applied to the cap")
+	}
+	if second.DisableThinking {
+		t.Error("second request lost thinking entirely, want only the raised cap dropped")
+	}
+}
+
 // eventDetails collects the Detail of every event of one kind, in emission order.
 func eventDetails(sink *aiChatEventSink, kind string) []string {
 	sink.mu.Lock()
