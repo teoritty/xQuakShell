@@ -51,6 +51,7 @@ export function buildConnectionSavePayload(
       draft.pluginFields,
       draft.storedSecretFields,
       draft.pluginFieldsTouched,
+      draft.requiredFieldIds,
     ),
     agentForwarding: draft.agentForwarding
       ? { ...draft.agentForwarding, identityIds: [...draft.agentForwarding.identityIds] }
@@ -63,8 +64,10 @@ function serializePluginFields(
   fields: Record<string, unknown>,
   storedSecretFields: string[] = [],
   touched: Record<string, boolean> = {},
+  requiredFieldIds: string[] = [],
 ): Record<string, string> {
   const stored = new Set(storedSecretFields);
+  const required = new Set(requiredFieldIds);
   const out: Record<string, string> = {};
   for (const [key, value] of Object.entries(fields)) {
     // A secret already stored in the vault arrives with no entry at all, but the draft gains one as
@@ -74,6 +77,12 @@ function serializePluginFields(
     // purpose).
     if (stored.has(key) && !touched[key]) continue;
     if (value === undefined || value === null) continue;
+    // A required field that is currently empty can only ever be refused: validateFieldValue rejects
+    // the entire save for it, and with autosave on every keystroke that one refused save becomes an
+    // error on every keystroke after it. Absence means "keep what is stored"; the inline validator
+    // shows the user which box is still empty. Optional empties are sent — clearing them on purpose
+    // is a legitimate edit.
+    if (required.has(key) && String(value) === '') continue;
     if (typeof value === 'boolean') {
       out[key] = value ? 'true' : 'false';
       continue;
