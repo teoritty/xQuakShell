@@ -22,12 +22,15 @@
 
   export let session: Session;
   export let active: boolean = false;
-  /** When true, the tile has collapsed its file browser column. */
+  /** When true, the tile has collapsed its right column - the file browser or the AI chat. */
   export let filesCollapsed: boolean = false;
   /**
    * When true the right column carries the AI panel. The two are mutually exclusive by
-   * construction — the AI column is chosen first — and opening one never writes
-   * `filesCollapsed`, so closing the panel brings back exactly the file panes the user had.
+   * construction — the AI column is chosen first — and both yield to `filesCollapsed`: the
+   * header's collapse button is a switch for the whole right ear, chat included. This
+   * component never writes that flag; a chat that arrives while it is set is shown by the
+   * tile borrowing the un-collapse and handing it back on leave, so closing the panel
+   * brings back exactly the layout the user had.
    */
   export let aiOpen: boolean = false;
 
@@ -140,7 +143,7 @@
     way.
   -->
   {#snippet aiColumn()}
-    {#if aiOpen}
+    {#if aiOpen && !filesCollapsed}
     <div
       class="split-handle-h"
       on:mousedown={startHResize}
@@ -190,7 +193,7 @@
       through to the terminal/connecting states below.
     -->
     <div class="session-content">
-      <div class="embed-area" style="flex: {aiOpen ? splitRatio : 100}">
+      <div class="embed-area" style="flex: {aiOpen && !filesCollapsed ? splitRatio : 100}">
         <SessionEmbedPanel {session} {active} />
       </div>
       {@render aiColumn()}
@@ -205,7 +208,7 @@
       <!-- Yielding by splitRatio has to cover the AI column too: with the files column hidden, a
            flex:100 here no longer spells the ratio the drag sets - the AI panel would trail the
            handle instead of following it. -->
-      <div class="terminal-area" style="flex: {(filesVisible || aiOpen) ? splitRatio : 100}">
+      <div class="terminal-area" style="flex: {(filesVisible || (aiOpen && !filesCollapsed)) ? splitRatio : 100}">
         {#key session.sessionId}
           <Terminal io={sessionIO} {active} />
         {/key}

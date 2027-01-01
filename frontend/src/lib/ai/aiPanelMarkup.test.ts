@@ -6,10 +6,12 @@
 // markup it read from a remote file is still repeating markup. Interpolation escapes it; `{@html}`
 // would not, and there is no path in this feature where raw HTML is what we want to draw.
 //
-// Second, the right column of a session: exactly one of the file browser and the AI panel. The
-// panel is chosen before the file column, and opening it must never write `filesCollapsed` - that
-// flag is the user's own, and a panel that flipped it would leave them looking at a different
-// layout than the one they set after the assistant closed.
+// Second, the right column of a session: exactly one of the file browser and the AI panel, and
+// both ride the tile's collapse flag - the header button is a switch for the whole right ear, and
+// a chat that ignored the flag would leave that click with nothing to hide. The flag stays the
+// user's own: SessionView itself never writes it, and a chat arriving at a collapsed ear borrows
+// the un-collapse and returns it when it leaves, so closing the panel leaves them looking at
+// exactly the layout they set.
 import { readFileSync, readdirSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -128,7 +130,7 @@ assert(
 assert(
   /#snippet aiColumn\(\)/.test(sessionView) &&
     (sessionView.match(/\{@render aiColumn\(\)\}/g) || []).length === 2 &&
-    /class="embed-area" style="flex: \{aiOpen \? splitRatio : 100\}"[\s\S]{0,120}\{@render aiColumn\(\)\}/.test(sessionView),
+    /class="embed-area" style="flex: \{aiOpen && !filesCollapsed \? splitRatio : 100\}"[\s\S]{0,120}\{@render aiColumn\(\)\}/.test(sessionView),
   'the chat column is one snippet shared by the terminal and the embed body, and the embed body shrinks for it'
 );
 // The terminal branch has to yield to the AI column by the very ratio the drag sets. With the
@@ -136,8 +138,34 @@ assert(
 // dragged split: the panel follows the cursor at a fraction of its speed and cannot widen past
 // about 40% of the row.
 assert(
-  /class="terminal-area" style="flex: \{\(filesVisible \|\| aiOpen\) \? splitRatio : 100\}"/.test(sessionView),
+  /class="terminal-area" style="flex: \{\(filesVisible \|\| \(aiOpen && !filesCollapsed\)\) \? splitRatio : 100\}"/.test(sessionView),
   'the terminal column yields to either right-hand column, so the AI split keeps 1:1 with the handle'
+);
+
+// The header's collapse button is a switch for the whole right ear, chat included. The bug this
+// pins: the AI column ignored the flag, so while a chat was open the button moved state nobody
+// could see and the click looked dead. The chat rides the flag; the tile borrows the un-collapse
+// only for the moment a chat needs to be seen on a collapsed ear, and hands it back on leave -
+// that pair is what keeps the flag the user's own despite the borrow.
+assert(
+  /\{#if aiOpen && !filesCollapsed\}/.test(sessionView),
+  'the AI column yields to the ear collapse - the header button hides and shows the chat with it'
+);
+assert(
+  /on:click\|stopPropagation=\{\(\) => toggleTileFilePanel\(tile\.id\)\}/.test(tileGroup),
+  'the tile header button stays the ear toggle, files and chat alike'
+);
+assert(
+  /if \(collapsed\) setTileFilePanelCollapsed\(tile\.id, false\);/.test(tileGroup),
+  'the AI button on a bound-but-hidden chat shows the ear again instead of closing a chat nobody sees'
+);
+assert(
+  /title=\{aiChatVisible \? \$t\('ai\.panel\.hide'\) : \$t\('ai\.panel\.show'\)\}/.test(tileGroup),
+  "the AI button names itself by whether the chat is visible, not merely bound - the other wording's click would look dead"
+);
+assert(
+  /borrowEarForChat\(collapsed\)/.test(tileGroup) && /returnEarAfterChat\(earBorrowed\)/.test(tileGroup),
+  'a chat landing on a collapsed ear borrows the un-collapse and hands it back: closing it restores the layout the user set'
 );
 
 // The in-field control. Send/stop must sit inside the same box as the textarea: a button parked
