@@ -97,7 +97,8 @@ func composeAI(api *presentation.AppAPI, knownHosts domain.KnownHostsRepository,
 	})
 	api.SetAIBridge(bridge)
 	// A no-op while the vault is locked - the settings cannot be read, and a pairing that cannot
-	// be confirmed is not started. The SaveAISettings path is what actually turns it on.
+	// be confirmed is not started. afterVaultOpened re-runs the sync once they can, and
+	// SaveAISettings follows every later change to the section.
 	api.SyncAIBridge()
 }
 
