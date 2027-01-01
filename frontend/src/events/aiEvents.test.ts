@@ -5,7 +5,7 @@ import { setGateway, setRuntime } from '../backend/context';
 import { createFakeGateway } from '../backend/fakeGateway';
 import type { RuntimeGateway } from '../backend/gateway';
 import { subscribeToEvents } from './subscribe';
-import { aiTranscripts, dropAITranscript, ensureAIChatId, startNewAIChat, aiChatIdForSession } from '../stores/aiChatState';
+import { aiTranscripts, dropAITranscript, ensureAIChatId, startNewAIChat, aiChatIdForSession, currentAIChatBindings } from '../stores/aiChatState';
 import { aiHomeOpen, handoverAIHomeTo } from '../stores/aiHomeState';
 import { aiChatMode } from '../stores/aiChatMode';
 import { pendingAIConfirms, enqueueAIConfirm, type AIConfirmQuestion } from '../stores/aiConfirmState';
@@ -142,6 +142,14 @@ function run() {
   assert(handoverAIHomeTo('s-23') === true, 'follow mode: an appearing session still takes over the open dock');
   assert(get(aiHomeOpen) === false, 'and the dock closes in follow mode too');
   assert(aiChatIdForSession('s-23') === freshWindow, 'what is taken over is the unchanged window chat itself');
+  // A mode flip is legal exactly when every chat is closed - so the handover's writes must stay
+  // invisible to the *other* mode too. A per-session binding seeded in follow mode would surface
+  // after a flip as a stale ex-window chat the session never chose, and its transcript rows would
+  // permanently mark the session as "owns a chat", disabling adoption for it forever.
+  assert(
+    !('s-23' in currentAIChatBindings()),
+    'follow handover seeds no per-session binding: a later per-session flip must not inherit a stale chat',
+  );
 
   console.log('aiEvents.test.ts passed');
 }
