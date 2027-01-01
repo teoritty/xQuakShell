@@ -11,7 +11,7 @@ require (
 	github.com/gorilla/websocket v1.5.4-0.20240701034025-d67f41855da4
 	github.com/kayrus/putty v1.0.5
 	github.com/pkg/sftp v1.13.13
-	github.com/wailsapp/wails/v2 v2.17.2
+	github.com/wailsapp/wails/v2 v2.17.6
 	golang.org/x/crypto v0.59.0
 	golang.org/x/sys v0.50.0
 	golang.org/x/time v0.16.0
