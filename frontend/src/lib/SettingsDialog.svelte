@@ -27,6 +27,7 @@
   import { getAuditSessionState } from '../api/audit';
   import { tabHasSearchMatches, tabLabelKey, type SettingsTabId } from './settingsSearch';
   import { applyUiScalePercent } from './uiScale';
+  import { applyUiTheme } from './uiTheme';
   import { applyLocale } from '../i18n/apply';
   import { t } from '../i18n/messages';
   import {
@@ -57,11 +58,12 @@
   // as they are then, so a setting another device synced in while the dialog was open survives it.
   let openedDraft = draft;
   let hotkeyConflict = '';
-  // Not part of the draft: secret logging is session state the backend owns, while the scale and
-  // language are remembered only so cancelling can undo their live previews.
+  // Not part of the draft: secret logging is session state the backend owns, while the scale,
+  // language and theme are remembered only so cancelling can undo their live previews.
   let auditLogSecrets = false;
   let uiScaleAtOpen = draft.uiScalePercent;
   let languageAtOpen = draft.language;
+  let themeAtOpen = draft.theme;
 
   onMount(() => {
     const rt = (window as any).runtime;
@@ -129,16 +131,19 @@
     openedDraft = { ...draft };
     uiScaleAtOpen = draft.uiScalePercent;
     languageAtOpen = draft.language;
+    themeAtOpen = draft.theme;
     const sessionState = await getAuditSessionState();
     auditLogSecrets = sessionState?.logSecretsEnabled ?? false;
     hotkeyConflict = '';
     loading = false;
   }
 
-  // The scale and the language both preview live while the dialog is open, so cancelling has to
-  // put back what it opened with rather than leave a preview standing as if it had been saved.
+  // The scale, the language and the theme all preview live while the dialog is open, so
+  // cancelling has to put back what it opened with rather than leave a preview standing as
+  // if it had been saved.
   function closeSettings() {
     applyUiScalePercent(uiScaleAtOpen);
+    applyUiTheme(themeAtOpen);
     if (draft.language !== languageAtOpen) {
       void applyLocale(languageAtOpen);
     }
@@ -154,6 +159,7 @@
     window.dispatchEvent(new CustomEvent('app-settings-updated'));
     uiScaleAtOpen = draft.uiScalePercent;
     languageAtOpen = draft.language;
+    themeAtOpen = draft.theme;
     saving = false;
     show = false;
   }

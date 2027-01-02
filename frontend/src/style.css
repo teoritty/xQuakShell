@@ -6,6 +6,11 @@
 @import './lib/settings/settingsShared.css';
 
 :root {
+  /* Every shipped palette is dark, and without this Blink paints native widgets - the
+     checkbox and radio fields, select popups - on a light UA canvas: white boxes on a black
+     app, and a check glyph that cannot contrast with a light accent fill. Declaring the
+     scheme once here is what keeps native controls in step with the theme tokens. */
+  color-scheme: dark;
   --ui-scale: 1;
   --bg-primary: #1e1e1e;
   --bg-secondary: #252526;
@@ -21,6 +26,11 @@
   --accent: #4b8bbf;
   --accent-hover: #5a9bd0;
   --accent-muted: rgba(75, 139, 191, 0.15);
+  /* Ink for text and glyphs that sit on an accent-filled surface (primary buttons, active
+     chips). A token, not a literal: the accent is per-theme, and a palette with a light
+     accent - AMOLED's white-on-black - would paint #fff on white. Any rule that fills with
+     the accent draws its text from here; uiThemePalette.test.ts enforces that. */
+  --accent-contrast: #ffffff;
   --danger: #c55050;
   --danger-hover: #d35f5f;
   --success: #5a9e5e;
@@ -38,6 +48,45 @@
   --control-height: 24px;
   --font-ui: "Segoe UI", -apple-system, BlinkMacSystemFont, "Roboto", "Oxygen", "Ubuntu", sans-serif;
   --font-mono: "Cascadia Code", "Consolas", "Courier New", monospace;
+}
+
+/* AMOLED theme (Settings → Appearance). OLED panels address each pixel, so the base is
+   true #000000 - the pixels switch off, which is the whole point of the theme and not
+   just a darker grey. The reference palette is a near-black field with warm white text,
+   so the text tokens carry a slight warm tint where the default palette is neutral.
+   Surfaces separate by small luminance steps (0a/10/1a) because on black any grey reads
+   as a lit card; #2a2a2a borders are kept because that is the perceptual peer of the
+   #3c3c3c-on-#1e1e1e border of the default palette. The accent goes monochrome - the
+   palette's own warm-white/true-black contrast pair - because buttons, checkmarks and
+   focus rings on a black field are wanted as black-and-white, not blue; ink on those
+   surfaces flips to black through --accent-contrast. Danger steps up: #c55050 clears
+   4.5:1 against #1e1e1e but falls below it against pure black, and a theme is not worth
+   its name if the error text got harder to read. */
+:root[data-theme='amoled'] {
+  --bg-primary: #000000;
+  --bg-secondary: #0a0a0a;
+  --bg-tertiary: #101010;
+  --bg-hover: #1a1a1a;
+  --bg-active: #1c1c22;
+  --bg-input: #0e0e0e;
+  --border-color: #2a2a2a;
+  --border-focus: #d0cdc7;
+  --text-primary: #e8e5df;
+  --text-secondary: #93918c;
+  --text-bright: #f4f1ea;
+  --accent: #e8e5df;
+  --accent-hover: #f4f1ea;
+  --accent-muted: rgba(232, 229, 223, 0.12);
+  --accent-contrast: #000000;
+  --danger: #d05a5a;
+  --danger-hover: #de6a6a;
+  --success: #5a9e5e;
+  --warning: #c49040;
+  --tab-active-bg: #000000;
+  --tab-inactive-bg: #101010;
+  --scrollbar-thumb: #2f2f2f;
+  --scrollbar-track: #000000;
+  --indent-guide: rgba(255, 255, 255, 0.08);
 }
 
 * {
@@ -107,7 +156,7 @@ button:disabled {
 
 button.primary {
   background: var(--accent);
-  color: #fff;
+  color: var(--accent-contrast);
   border-color: var(--accent);
 }
 

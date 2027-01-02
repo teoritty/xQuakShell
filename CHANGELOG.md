@@ -44,6 +44,20 @@ by this release either way.
 
 ### Added
 
+**AMOLED theme.** Settings → Appearance now offers a second palette alongside Dark. AMOLED
+paints windows and panels true `#000000`: on an OLED screen those pixels switch off, and
+that is the whole point — the charcoal of the Dark theme is a compromise that an OLED panel
+does not need. Surface levels there are separated by small luminance steps rather than
+greys, text carries a slight warm tint, and the error colour steps up so it stays as
+readable on pure black as it was on charcoal. There the accent is monochrome: buttons,
+checkmarks and focus rings turn warm-white with black ink, the same black-and-white as the
+field itself. As part of this, text drawn on accented surfaces now comes from an
+`--accent-contrast` palette token instead of a hardcoded white, and the app declares a dark
+colour scheme, so native controls (checkbox fields, check glyphs) render dark in both
+themes. A picked theme previews immediately and Cancel puts the
+old one back; open terminals repaint to match, and the choice syncs to your other devices
+like every other appearance setting.
+
 **AI guardrails in settings.** The AI tab gained two controls. *Extra instructions for the
 assistant* adds your own text to the assistant's system prompt — it is appended to the built-in
 instructions and can never replace them, and it is capped so no prompt silently grows on every

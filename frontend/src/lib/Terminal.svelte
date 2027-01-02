@@ -12,7 +12,7 @@
   import { getPooledTerminal, setPooledTerminal } from './terminalPool';
   import { restoreTerminalSnapshot } from './terminalSnapshot';
   import { refitGrid, ensureInitialFit as ensureGridFit } from '../terminal/xtermGrid';
-  import { defaultTerminalTheme } from '../terminal/xtermTheme';
+  import { repaintTerminalTheme, terminalThemeFor } from '../terminal/xtermTheme';
   import { registerTerminal } from '../terminal/terminalRegistry';
   import { mirrorInput } from '../stores/terminalTools';
   import TerminalMark from './terminalTools/TerminalMark.svelte';
@@ -76,6 +76,10 @@
 
   const onUiScaleChanged = () => applyTerminalFontSize();
 
+  // The terminal's palette cannot ride the CSS-variable cascade (xterm takes literal
+  // hex values), so the theme switch is delivered to it explicitly.
+  const onUiThemeChanged = (event: Event) => { if (term) repaintTerminalTheme(term, (event as CustomEvent).detail?.theme); };
+
   let refitRaf = 0;
 
   /** This component's terminal and box, bound into the shared grid helpers. */
@@ -113,13 +117,12 @@
       const fontSize = scaledTerminalFontSize();
       const fontFamily = settings?.terminalFontFamily || 'Cascadia Code, Consolas, Courier New, monospace';
       const fontColor = settings?.terminalFontColor || '#cccccc';
-      const theme = { ...defaultTerminalTheme, foreground: fontColor };
 
       term = new Terminal({
         cursorBlink: true,
         fontSize,
         fontFamily,
-        theme,
+        theme: { ...terminalThemeFor(settings?.theme), foreground: fontColor },
         scrollback: 5000,
         convertEol: false,
         allowProposedApi: true,
@@ -230,6 +233,7 @@
     // Safety net for WebView2/window-level changes (maximize/restore, DPI).
     window.addEventListener('resize', scheduleRefit);
     window.addEventListener('ui-scale-changed', onUiScaleChanged);
+    window.addEventListener('ui-theme-changed', onUiThemeChanged);
 
     const rt = (window as any).runtime;
     if (rt) {
@@ -253,6 +257,7 @@
     if (refitRaf) cancelAnimationFrame(refitRaf);
     window.removeEventListener('resize', scheduleRefit);
     window.removeEventListener('ui-scale-changed', onUiScaleChanged);
+    window.removeEventListener('ui-theme-changed', onUiThemeChanged);
     if (resizeObserver) resizeObserver.disconnect();
     if (eventOff) eventOff();
     if (unregisterOutputConsumer) unregisterOutputConsumer();
@@ -287,7 +292,9 @@
     width: 100%;
     position: relative;
     overflow: hidden;
-    background: #1e1e1e;
+    /* Was a hardcoded #1e1e1e, which was exactly --bg-primary and stayed invisible;
+       as a literal it would have pinned a charcoal hole into the AMOLED theme. */
+    background: var(--bg-primary);
     box-sizing: border-box;
   }
 
