@@ -6,10 +6,12 @@
 // markup it read from a remote file is still repeating markup. Interpolation escapes it; `{@html}`
 // would not, and there is no path in this feature where raw HTML is what we want to draw.
 //
-// Second, the right column of a session: exactly one of the file browser and the AI panel. The
-// panel is chosen before the file column, and opening it must never write `filesCollapsed` - that
-// flag is the user's own, and a panel that flipped it would leave them looking at a different
-// layout than the one they set after the assistant closed.
+// Second, the right column of a session: exactly one of the file browser and the AI panel, and
+// both ride the tile's collapse flag - the header button is a switch for the whole right ear, and
+// a chat that ignored the flag would leave that click with nothing to hide. The flag stays the
+// user's own: SessionView itself never writes it, and a chat arriving at a collapsed ear borrows
+// the un-collapse and returns it when it leaves, so closing the panel leaves them looking at
+// exactly the layout they set.
 import { readFileSync, readdirSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -107,15 +109,15 @@ assert(
 );
 
 // Handover: a session appearing while the home dock is open must open the AI column over the file
-// browser (not a fresh chat) and give the panel a way back. The chain store → SessionView →
-// TileGroup is invisible until it breaks, so the shape is pinned.
+// browser (not a fresh chat) and give the panel a way back. The flag is a store now - SessionView
+// writes it, the tile renders from it - so the pinned chain is store → SessionView → store read.
 assert(
-  /handoverAIHomeTo\(session\.sessionId\)/.test(sessionView) && /dispatch\('aiHandover'\)/.test(sessionView),
-  'a mounting session takes over the open home chat and asks its tile to open the AI column'
+  /handoverAIHomeTo\(session\.sessionId\)/.test(sessionView) && /openAIPanelFor\(session\.sessionId\)/.test(sessionView),
+  'a mounting session takes over the open home chat and opens the AI column through the store'
 );
 assert(
-  /on:aiHandover=\{\(\) => \(aiOpenFor = tab\.session\.sessionId\)\}/.test(tileGroup),
-  'the tile answers the handover by opening the AI column for exactly that session'
+  /aiOpen=\{\$aiPanelOpenFor === tab\.session\.sessionId\}/.test(tileGroup),
+  'the tile renders the AI column for exactly the session the store names'
 );
 assert(
   /filesToggle=\{showFilePanel\}/.test(sessionView) && /dispatch\('files'\)/.test(panel) && !/filesToggle/.test(homeDock),
@@ -128,7 +130,7 @@ assert(
 assert(
   /#snippet aiColumn\(\)/.test(sessionView) &&
     (sessionView.match(/\{@render aiColumn\(\)\}/g) || []).length === 2 &&
-    /class="embed-area" style="flex: \{aiOpen \? splitRatio : 100\}"[\s\S]{0,120}\{@render aiColumn\(\)\}/.test(sessionView),
+    /class="embed-area" style="flex: \{aiOpen && !filesCollapsed \? splitRatio : 100\}"[\s\S]{0,120}\{@render aiColumn\(\)\}/.test(sessionView),
   'the chat column is one snippet shared by the terminal and the embed body, and the embed body shrinks for it'
 );
 // The terminal branch has to yield to the AI column by the very ratio the drag sets. With the
@@ -136,8 +138,34 @@ assert(
 // dragged split: the panel follows the cursor at a fraction of its speed and cannot widen past
 // about 40% of the row.
 assert(
-  /class="terminal-area" style="flex: \{\(filesVisible \|\| aiOpen\) \? splitRatio : 100\}"/.test(sessionView),
+  /class="terminal-area" style="flex: \{\(filesVisible \|\| \(aiOpen && !filesCollapsed\)\) \? splitRatio : 100\}"/.test(sessionView),
   'the terminal column yields to either right-hand column, so the AI split keeps 1:1 with the handle'
+);
+
+// The header's collapse button is a switch for the whole right ear, chat included. The bug this
+// pins: the AI column ignored the flag, so while a chat was open the button moved state nobody
+// could see and the click looked dead. The chat rides the flag; the tile borrows the un-collapse
+// only for the moment a chat needs to be seen on a collapsed ear, and hands it back on leave -
+// that pair is what keeps the flag the user's own despite the borrow.
+assert(
+  /\{#if aiOpen && !filesCollapsed\}/.test(sessionView),
+  'the AI column yields to the ear collapse - the header button hides and shows the chat with it'
+);
+assert(
+  /on:click\|stopPropagation=\{\(\) => toggleTileFilePanel\(tile\.id\)\}/.test(tileGroup),
+  'the tile header button stays the ear toggle, files and chat alike'
+);
+assert(
+  /if \(collapsed\) setTileFilePanelCollapsed\(tile\.id, false\);/.test(tileGroup),
+  'the AI button on a bound-but-hidden chat shows the ear again instead of closing a chat nobody sees'
+);
+assert(
+  /title=\{aiChatVisible \? \$t\('ai\.panel\.hide'\) : \$t\('ai\.panel\.show'\)\}/.test(tileGroup),
+  "the AI button names itself by whether the chat is visible, not merely bound - the other wording's click would look dead"
+);
+assert(
+  /borrowEarForChat\(collapsed\)/.test(tileGroup) && /returnEarAfterChat\(earBorrowed\)/.test(tileGroup),
+  'a chat landing on a collapsed ear borrows the un-collapse and hands it back: closing it restores the layout the user set'
 );
 
 // The in-field control. Send/stop must sit inside the same box as the textarea: a button parked
@@ -167,18 +195,18 @@ assert(
   'the .field box stretches the textarea, or the in-field button no longer hugs the text it guards'
 );
 
-// The thinking cue and the scroll rules. The cue needs the busy flag handed down - nothing inside
-// the transcript can tell a send still awaiting its first token from one that died - and it must be
-// conditional, so it never stacks beside a running tool or a streaming answer. And a message the
-// user just sent has to re-pin the view: reading an old answer when one was asked is the one time
-// staying put is wrong.
+// The honest cue and the scroll rules. The phase is derived once, in AIPanel, from the chat state
+// and the busy flag - two components each guessing where a turn stands is exactly how the stale
+// cue survived - and the transcript only renders what it is handed, conditionally, so the spinner
+// never stacks on top of work already visible. And a message the user just sent has to re-pin the
+// view: reading an old answer when one was asked is the one time staying put is wrong.
 assert(
-  /<ChatTranscript[^>]*busy=\{/.test(panel),
-  'AIPanel hands the transcript the busy flag; the cue is otherwise blind'
+  /<ChatTranscript[^>]*phase=\{/.test(panel),
+  'AIPanel hands the transcript the turn phase; the cue is derived in exactly one place'
 );
 assert(
-  /role="status"/.test(transcript) && /\{#if thinking\(\)\}/.test(transcript),
-  'the transcript gates a live-region thinking cue on a condition'
+  /role="status"/.test(transcript) && /\{#if phase\}/.test(transcript) && !/function thinking\(\)/.test(transcript),
+  'the transcript renders the handed-down phase as a live region and no longer guesses the turn state itself'
 );
 assert(
   /lastUserSeq\s*=\s*last\.seq/.test(transcript) && /follow\s*=\s*true/.test(transcript),
@@ -196,5 +224,34 @@ assert(
   'ChatTranscript centers a two-line empty state (title + hint), not a top-pinned paragraph'
 );
 assert(!/class="empty"/.test(transcript), 'the old top-pinned .empty paragraph is gone');
+
+// ThinkingRow - the model's visible deliberation. While live the one-line cue is the status
+// region; the streaming body is aria-hidden, because role="status" re-announces its whole text on
+// every change and a live thinking row changes every couple hundred milliseconds - an
+// announcement storm. The summary is readable on demand once the row finalizes. The finalized
+// toggle's purpose only aria-label spells out, because "Thought" over an icon reads as decoration
+// to a screen reader.
+const thinkingRow = stripComments(readFileSync(join(HERE, 'ThinkingRow.svelte'), 'utf8'));
+assert(
+  !/<div class="live" role="status">/.test(thinkingRow),
+  'the live thinking region is not itself role="status": that node is what streams'
+);
+assert(
+  /class="label cue" role="status"/.test(thinkingRow),
+  'the thinking cue label is the status region, so assistive tech hears the phase, not the deltas'
+);
+assert(
+  /class="body" aria-hidden="true"/.test(thinkingRow),
+  'the streaming thinking body is hidden from assistive tech while it streams'
+);
+assert(/aria-label=\{/.test(thinkingRow), 'the thinking toggle button carries an aria-label');
+
+// The watchdog layer: when the send RPC settles, a transcript still reporting a running turn has
+// missed its terminal event and nothing else will close it. The panel has to close it locally -
+// without this, one lost `done` shuts the chat to the next message until restart.
+assert(
+  /endStaleAIChat\(chatId\)/.test(panel),
+  'AIPanel closes a stale running turn when its send RPC has settled'
+);
 
 console.log('aiPanelMarkup.test.ts passed');

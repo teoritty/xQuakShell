@@ -81,6 +81,22 @@ func TestLockingTwiceIsHarmless(t *testing.T) {
 	}
 }
 
+// The local-harness pairing is gated by a setting inside the vault, so its loopback listener and
+// endpoint file must not outlive a lock: the bridge stops rather than serves a pairing whose
+// settings the vault can no longer confirm. It is the newest thing lockNow must tear down, and the
+// one a test watching only the vault and the passphrase cache would miss.
+func TestBothLockPathsSyncTheHarnessListener(t *testing.T) {
+	for _, lock := range []func(*AppAPI){(*AppAPI).LockVault, (*AppAPI).onLockoutTriggered} {
+		api, _, _ := lockableAPI(t)
+		bridge := &aiStubBridge{}
+		api.SetAIBridge(bridge)
+		lock(api)
+		if bridge.syncs != 1 {
+			t.Fatalf("harness listener synced %d times on lock, want exactly 1; a pairing must not outlive the vault that authorises it", bridge.syncs)
+		}
+	}
+}
+
 // Both lock paths stop sync before the vault closes: its keys live in the vault, and a round left
 // running would be the last thing holding them.
 func TestBothLockPathsStopSync(t *testing.T) {

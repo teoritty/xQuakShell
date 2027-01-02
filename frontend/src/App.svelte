@@ -33,6 +33,7 @@
   // surface (ADR-015) — so they route through the tab layer, not the session one.
   import { focusNextTab, focusPrevTab, closeActiveTab } from './actions/tabActions';
   import { startDetachedTabs } from './actions/detachActions';
+  import { startAIAttachmentWatch } from './actions/aiSessionActions';
   import DetachDropOverlay from './lib/DetachDropOverlay.svelte';
   import { getSettings, applyAppearanceSettings } from './actions/settingsActions';
   import { parseHotkeyEvent } from './hotkeys/hotkeys';
@@ -120,13 +121,10 @@
     subscribeSyncEvents();
     const stopReconnectWatcher = startAutoReconnect();
     const stopDetachedTabs = startDetachedTabs();
+    const stopAIAttachment = startAIAttachmentWatch();
     initPluginContributionEvents();
     initPluginViewMessageEvents();
     void refreshPluginContributions();
-    if ($vaultUnlocked) {
-      loadHotkeysFromSettings();
-      void applyAppearanceSettings();
-    }
 
     document.addEventListener('click', reportActivity);
     document.addEventListener('keydown', reportActivity);
@@ -209,6 +207,7 @@
       window.removeEventListener('app-settings-updated', settingsChanged as EventListener);
       stopReconnectWatcher();
       stopDetachedTabs();
+      stopAIAttachment();
     };
   });
 
@@ -216,6 +215,8 @@
     (a, b) => (a.priority ?? 0) - (b.priority ?? 0)
   );
 
+  // Svelte runs every reactive block once at component init, so an already-unlocked vault at
+  // mount is handled here as well - onMount used to repeat these two calls for exactly that case.
   $: if ($vaultUnlocked) {
     loadHotkeysFromSettings();
     void applyAppearanceSettings();

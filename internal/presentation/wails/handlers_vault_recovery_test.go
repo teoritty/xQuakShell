@@ -140,6 +140,35 @@ func TestOneFieldAcceptsEitherCredentialAndNamesIt(t *testing.T) {
 	}
 }
 
+// The local-harness setting lives inside the vault, so a password unlock is the first moment the
+// saved section can be confirmed: the listener must follow it there, because the sync at startup
+// runs against a locked vault and a restored MCPRootEnabled must not need a settings re-save to
+// take effect. A recovery unlock must still start nothing - the credential is spent and the whole
+// application waits for CompleteRecoveryReset.
+func TestAPasswordUnlockResyncsTheHarnessAndARecoveryUnlockDoesNot(t *testing.T) {
+	recovery := &fakeRecovery{password: "the-master-password", key: validKey()}
+
+	keyAPI, _ := recoveryAPI(t, recovery)
+	keyBridge := &aiStubBridge{}
+	keyAPI.SetAIBridge(keyBridge)
+	if _, err := keyAPI.UnlockVault(domain.FormatRecoveryKey(validKey())); err != nil {
+		t.Fatalf("recovery unlock failed: %v", err)
+	}
+	if keyBridge.syncs != 0 {
+		t.Errorf("syncs = %d after a recovery unlock, want 0; nothing may start before the password is reset", keyBridge.syncs)
+	}
+
+	passwordAPI, _ := recoveryAPI(t, recovery)
+	passwordBridge := &aiStubBridge{}
+	passwordAPI.SetAIBridge(passwordBridge)
+	if _, err := passwordAPI.UnlockVault("the-master-password"); err != nil {
+		t.Fatalf("password unlock failed: %v", err)
+	}
+	if passwordBridge.syncs != 1 {
+		t.Errorf("syncs = %d after a password unlock, want exactly 1; the saved MCPRootEnabled must take effect on unlock, not wait for a settings re-save", passwordBridge.syncs)
+	}
+}
+
 // A wrong password and a wrong recovery key must be indistinguishable from outside. Telling them
 // apart would hand someone holding a stolen vault file the one bit that decides which half of it is
 // worth spending compute on.

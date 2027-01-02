@@ -62,6 +62,7 @@ const draft: ConnectionDetailsDraft = {
   pluginFields: {},
   storedSecretFields: [],
   pluginFieldsTouched: {},
+  requiredFieldIds: [],
   agentForwarding: null,
 };
 

@@ -22,6 +22,9 @@ export function createDraftFromConnection(
     pluginFields: { ...(connection?.pluginFields || {}) },
     storedSecretFields: [...(connection?.storedSecretFields || [])],
     pluginFieldsTouched: {},
+    // Filled by applyProtocolFieldDefaults, which every caller runs against the catalog right after
+    // building a draft; an empty list is the safe "nothing enforced yet" starting point.
+    requiredFieldIds: [],
     agentForwarding: copyAgentForwarding(connection?.agentForwarding),
   };
 }

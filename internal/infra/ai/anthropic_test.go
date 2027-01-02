@@ -16,10 +16,11 @@ import (
 // a string: the port's system prompt has to be hoisted out of messages, because Anthropic rejects a
 // message with role system.
 type anthropicWire struct {
-	Model     string `json:"model"`
-	System    string `json:"system"`
-	MaxTokens int    `json:"max_tokens"`
-	Stream    bool   `json:"stream"`
+	Model     string          `json:"model"`
+	System    string          `json:"system"`
+	MaxTokens int             `json:"max_tokens"`
+	Thinking  json.RawMessage `json:"thinking"`
+	Stream    bool            `json:"stream"`
 	Messages  []struct {
 		Role    string `json:"role"`
 		Content []struct {
@@ -328,5 +329,391 @@ func TestAnthropicCancelMidStreamStopsAndReportsTheCancellation(t *testing.T) {
 	})
 	if !errors.Is(err, context.Canceled) {
 		t.Fatalf("Turn error = %v, want one wrapping context.Canceled", err)
+	}
+}
+
+// The streaming thinking events are verified against platform.claude.com/docs/en/build-with-claude/streaming:
+// content_block_start carries the empty block, thinking_delta carries the summary text in a `thinking`
+// field, and signature_delta carries the integrity signature just before content_block_stop.
+func TestAnthropicStreamCollectsThinkingSummaryAndSignature(t *testing.T) {
+	rec := &recorded{}
+	srv := providerThat(t, func(w http.ResponseWriter) {
+		w.Header().Set("Content-Type", "text/event-stream")
+		io.WriteString(w,
+			"event: content_block_start\n"+
+				"data: {\"type\":\"content_block_start\",\"index\":0,\"content_block\":{\"type\":\"thinking\",\"thinking\":\"\",\"signature\":\"\"}}\n\n"+
+				"event: content_block_delta\n"+
+				"data: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"thinking_delta\",\"thinking\":\"First, \"}}\n\n"+
+				"event: content_block_delta\n"+
+				"data: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"thinking_delta\",\"thinking\":\"check the host.\"}}\n\n"+
+				"event: content_block_delta\n"+
+				"data: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"signature_delta\",\"signature\":\"SIG-1\"}}\n\n"+
+				"event: content_block_stop\n"+
+				"data: {\"type\":\"content_block_stop\",\"index\":0}\n\n"+
+				"event: content_block_start\n"+
+				"data: {\"type\":\"content_block_start\",\"index\":1,\"content_block\":{\"type\":\"text\",\"text\":\"\"}}\n\n"+
+				"event: content_block_delta\n"+
+				"data: {\"type\":\"content_block_delta\",\"index\":1,\"delta\":{\"type\":\"text_delta\",\"text\":\"All good.\"}}\n\n"+
+				"event: content_block_stop\n"+
+				"data: {\"type\":\"content_block_stop\",\"index\":1}\n\n"+
+				"event: message_delta\n"+
+				"data: {\"type\":\"message_delta\",\"delta\":{\"stop_reason\":\"end_turn\"}}\n\n")
+	}, rec)
+	defer srv.Close()
+
+	client, err := New(domain.AIDialectAnthropic)
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+	var thinking []string
+	res, err := client.Turn(context.Background(), domain.AITurnRequest{
+		Creds:    testCreds(srv.URL, domain.AIDialectAnthropic),
+		Messages: []domain.AIMessage{{Role: "user", Content: "check"}},
+		OnThinking: func(s string) {
+			thinking = append(thinking, s)
+		},
+	})
+	if err != nil {
+		t.Fatalf("Turn: %v", err)
+	}
+	if got, want := strings.Join(thinking, ""), "First, check the host."; got != want {
+		t.Errorf("OnThinking joined to %q, want %q in arrival order", got, want)
+	}
+	if res.Text != "All good." {
+		t.Errorf("Text = %q, want the answer kept separate from the thinking summary", res.Text)
+	}
+	if len(res.Thinking) != 1 {
+		t.Fatalf("Thinking = %+v, want exactly one block", res.Thinking)
+	}
+	blk := res.Thinking[0]
+	if blk.Type != "thinking" || blk.Text != "First, check the host." || blk.Signature != "SIG-1" {
+		t.Errorf("Thinking[0] = %+v, want the joined summary and signature", blk)
+	}
+	var final struct {
+		Type      string `json:"type"`
+		Thinking  string `json:"thinking"`
+		Signature string `json:"signature"`
+	}
+	if err := json.Unmarshal(blk.Raw, &final); err != nil {
+		t.Fatalf("Raw %q does not decode as a content block: %v", blk.Raw, err)
+	}
+	if final.Type != "thinking" || final.Thinking != blk.Text || final.Signature != blk.Signature {
+		t.Errorf("Raw decodes to %+v, want the same block the final Message would carry", final)
+	}
+}
+
+// Anthropic validates replayed thinking blocks by signature, and a signature is an opaque signed
+// blob: rebuilding the object from fields would let Go re-encode the signature differently than
+// the provider signed it. So the wire block must come out byte-identical to Raw, ahead of the text
+// and tool_use blocks, because that is the order the model produced them in.
+func TestAnthropicReplaysThinkingBlocksVerbatim(t *testing.T) {
+	rec := &recorded{}
+	srv := providerThat(t, func(w http.ResponseWriter) {
+		w.Header().Set("Content-Type", "application/json")
+		io.WriteString(w, `{"type":"message","role":"assistant","content":[{"type":"text","text":"ok"}],"stop_reason":"end_turn"}`)
+	}, rec)
+	defer srv.Close()
+
+	// Key order deliberately differs from what encoding a Go struct would emit: a from-fields
+	// rebuild that happens to match a same-ordered fixture byte-for-byte would pass the verbatim
+	// check while still failing against the real provider, whose bytes are this exact spelling.
+	rawThinking := `{"signature":"OLD-SIG","type":"thinking","thinking":"earlier deliberation"}`
+	client, err := New(domain.AIDialectAnthropic)
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+	_, err = client.Turn(context.Background(), domain.AITurnRequest{
+		Creds: testCreds(srv.URL, domain.AIDialectAnthropic),
+		Messages: []domain.AIMessage{
+			{Role: "user", Content: "carry on"},
+			{
+				Role:           "assistant",
+				Content:        "yes",
+				ThinkingBlocks: []domain.AIThinkingBlock{{Type: "thinking", Text: "earlier deliberation", Signature: "OLD-SIG", Raw: json.RawMessage(rawThinking)}},
+				ToolCalls:      []domain.AIToolCall{{ID: "toolu_5", Name: "ping", ArgsJSON: `{}`}},
+			},
+			{Role: "tool", Content: `{"ok":true}`, ToolCallID: "toolu_5"},
+		},
+	})
+	if err != nil {
+		t.Fatalf("Turn: %v", err)
+	}
+	var rawWire struct {
+		Messages []struct {
+			Content []json.RawMessage `json:"content"`
+		} `json:"messages"`
+	}
+	decodeBody(t, rec, &rawWire)
+	if len(rawWire.Messages) < 2 || len(rawWire.Messages[1].Content) != 3 {
+		t.Fatalf("assistant message content = %+v, want thinking + text + tool_use in that order", rawWire.Messages)
+	}
+	if got := string(rawWire.Messages[1].Content[0]); got != rawThinking {
+		t.Errorf("replayed thinking block = %s, want the Raw bytes unchanged; the signature is validated over exactly these bytes", got)
+	}
+}
+
+func TestAnthropicRequestAsksAdaptiveSummarizedThinking(t *testing.T) {
+	rec := &recorded{}
+	srv := providerThat(t, func(w http.ResponseWriter) {
+		w.Header().Set("Content-Type", "application/json")
+		io.WriteString(w, `{"type":"message","role":"assistant","content":[{"type":"text","text":"done"}],"stop_reason":"end_turn"}`)
+	}, rec)
+	defer srv.Close()
+
+	client, err := New(domain.AIDialectAnthropic)
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+	_, err = client.Turn(context.Background(), domain.AITurnRequest{
+		Creds:    testCreds(srv.URL, domain.AIDialectAnthropic),
+		Messages: []domain.AIMessage{{Role: "user", Content: "think about it"}},
+	})
+	if err != nil {
+		t.Fatalf("Turn: %v", err)
+	}
+	var wire anthropicWire
+	decodeBody(t, rec, &wire)
+	if len(wire.Thinking) == 0 {
+		t.Fatal("payload carries no thinking field; without it the model never produces a summary to show")
+	}
+	var th struct {
+		Type    string `json:"type"`
+		Display string `json:"display"`
+	}
+	if err := json.Unmarshal(wire.Thinking, &th); err != nil {
+		t.Fatalf("thinking = %q is not the documented object: %v", wire.Thinking, err)
+	}
+	if th.Type != "adaptive" {
+		t.Errorf("thinking.type = %q, want adaptive: the budget_tokens form is a 400 on current models", th.Type)
+	}
+	if th.Display != "summarized" {
+		t.Errorf("thinking.display = %q, want summarized: the default omits the summary text entirely", th.Display)
+	}
+	if wire.MaxTokens != thinkingMaxTokens {
+		t.Errorf("max_tokens = %d, want %d: thinking counts against the cap, so the old 8192 leaves the answer cut mid-sentence", wire.MaxTokens, thinkingMaxTokens)
+	}
+}
+
+// A gateway behind a user's base URL may refuse thinking outright. With thinking disabled the
+// request must look exactly like the pre-thinking adapter: no thinking field, the original cap.
+func TestAnthropicSkipsThinkingFieldWhenDisabled(t *testing.T) {
+	rec := &recorded{}
+	srv := providerThat(t, func(w http.ResponseWriter) {
+		w.Header().Set("Content-Type", "application/json")
+		io.WriteString(w, `{"type":"message","role":"assistant","content":[{"type":"text","text":"done"}],"stop_reason":"end_turn"}`)
+	}, rec)
+	defer srv.Close()
+
+	client, err := New(domain.AIDialectAnthropic)
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+	_, err = client.Turn(context.Background(), domain.AITurnRequest{
+		Creds:           testCreds(srv.URL, domain.AIDialectAnthropic),
+		Messages:        []domain.AIMessage{{Role: "user", Content: "plain please"}},
+		DisableThinking: true,
+	})
+	if err != nil {
+		t.Fatalf("Turn: %v", err)
+	}
+	var wire anthropicWire
+	decodeBody(t, rec, &wire)
+	if len(wire.Thinking) != 0 {
+		t.Errorf("thinking = %q, want the field absent when disabled", wire.Thinking)
+	}
+	if wire.MaxTokens != fallbackMaxTokens {
+		t.Errorf("max_tokens = %d, want the fallback %d when no thinking competes for the cap", wire.MaxTokens, fallbackMaxTokens)
+	}
+}
+
+// Review Focus 2: the default OpenAI-style model behind an Anthropic-compatible base URL sends no
+// thinking blocks at all. Nothing may appear - no block, no callback, no empty row downstream.
+func TestAnthropicWithoutThinkingBlocksBehavesAsBefore(t *testing.T) {
+	rec := &recorded{}
+	srv := providerThat(t, func(w http.ResponseWriter) {
+		w.Header().Set("Content-Type", "text/event-stream")
+		io.WriteString(w,
+			"event: content_block_start\n"+
+				"data: {\"type\":\"content_block_start\",\"index\":0,\"content_block\":{\"type\":\"text\",\"text\":\"\"}}\n\n"+
+				"event: content_block_delta\n"+
+				"data: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"text_delta\",\"text\":\"plain answer\"}}\n\n"+
+				"event: content_block_stop\n"+
+				"data: {\"type\":\"content_block_stop\",\"index\":0}\n\n")
+	}, rec)
+	defer srv.Close()
+
+	client, err := New(domain.AIDialectAnthropic)
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+	called := false
+	res, err := client.Turn(context.Background(), domain.AITurnRequest{
+		Creds:      testCreds(srv.URL, domain.AIDialectAnthropic),
+		Messages:   []domain.AIMessage{{Role: "user", Content: "hi"}},
+		OnDelta:    func(string) {},
+		OnThinking: func(string) { called = true },
+	})
+	if err != nil {
+		t.Fatalf("Turn: %v", err)
+	}
+	if res.Thinking != nil {
+		t.Errorf("Thinking = %+v, want nil for a response with no thinking blocks", res.Thinking)
+	}
+	if called {
+		t.Error("OnThinking fired, want no callback when the provider sends no thinking")
+	}
+	if res.Text != "plain answer" {
+		t.Errorf("Text = %q, want the answer unchanged", res.Text)
+	}
+}
+
+// The one stop_reason the adapter must read: an answer cut at the output cap (thinking counts
+// toward it) otherwise looks exactly like a finished turn.
+func TestAnthropicMarksTruncatedWhenStopReasonIsMaxTokens(t *testing.T) {
+	rec := &recorded{}
+	srv := providerThat(t, func(w http.ResponseWriter) {
+		w.Header().Set("Content-Type", "application/json")
+		io.WriteString(w, `{"type":"message","role":"assistant","content":[{"type":"text","text":"cut mid-"}],"stop_reason":"max_tokens"}`)
+	}, rec)
+	defer srv.Close()
+
+	client, err := New(domain.AIDialectAnthropic)
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+	res, err := client.Turn(context.Background(), domain.AITurnRequest{
+		Creds:    testCreds(srv.URL, domain.AIDialectAnthropic),
+		Messages: []domain.AIMessage{{Role: "user", Content: "long"}},
+	})
+	if err != nil {
+		t.Fatalf("Turn: %v", err)
+	}
+	if !res.Truncated {
+		t.Errorf("Truncated = false, want true when stop_reason is max_tokens")
+	}
+}
+
+// A gateway that does not accept the thinking request shape answers 400 naming it. The adapter
+// retries once at the pre-thinking shape; the service layer remembers the refusal so the
+// round-trip is paid once per endpoint, not once per send.
+func TestAnthropic400NamingThinkingRetriesWithoutIt(t *testing.T) {
+	rec := &recorded{}
+	calls := 0
+	srv := providerThat(t, func(w http.ResponseWriter) {
+		calls++
+		if calls == 1 {
+			w.WriteHeader(http.StatusBadRequest)
+			io.WriteString(w, `{"type":"error","error":{"type":"invalid_request_error","message":"thinking: not supported for this model"}}`)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		io.WriteString(w, `{"type":"message","role":"assistant","content":[{"type":"text","text":"plain win"}],"stop_reason":"end_turn"}`)
+	}, rec)
+	defer srv.Close()
+
+	client, err := New(domain.AIDialectAnthropic)
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+	res, err := client.Turn(context.Background(), domain.AITurnRequest{
+		Creds:    testCreds(srv.URL, domain.AIDialectAnthropic),
+		Messages: []domain.AIMessage{{Role: "user", Content: "go"}},
+	})
+	if err != nil {
+		t.Fatalf("Turn: %v", err)
+	}
+	if calls != 2 {
+		t.Errorf("got %d requests, want exactly one retry", calls)
+	}
+	if res.Text != "plain win" {
+		t.Errorf("Text = %q, want the second response's answer", res.Text)
+	}
+	if res.Degraded != "thinking" {
+		t.Errorf("Degraded = %q, want \"thinking\" so the service can remember it", res.Degraded)
+	}
+	var wire anthropicWire
+	decodeBody(t, rec, &wire)
+	if len(wire.Thinking) != 0 {
+		t.Errorf("retry sent thinking = %s, want the field absent", wire.Thinking)
+	}
+	if wire.MaxTokens != fallbackMaxTokens {
+		t.Errorf("retry max_tokens = %d, want the fallback %d: the raised cap existed only to make room for thinking", wire.MaxTokens, fallbackMaxTokens)
+	}
+}
+
+func TestAnthropic400NamingMaxTokensRetriesAtTheFallback(t *testing.T) {
+	rec := &recorded{}
+	calls := 0
+	srv := providerThat(t, func(w http.ResponseWriter) {
+		calls++
+		if calls == 1 {
+			w.WriteHeader(http.StatusBadRequest)
+			io.WriteString(w, `{"type":"error","error":{"type":"invalid_request_error","message":"max_tokens: 16000 > this model's limit"}}`)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		io.WriteString(w, `{"type":"message","role":"assistant","content":[{"type":"text","text":"smaller win"}],"stop_reason":"end_turn"}`)
+	}, rec)
+	defer srv.Close()
+
+	client, err := New(domain.AIDialectAnthropic)
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+	res, err := client.Turn(context.Background(), domain.AITurnRequest{
+		Creds:    testCreds(srv.URL, domain.AIDialectAnthropic),
+		Messages: []domain.AIMessage{{Role: "user", Content: "go"}},
+	})
+	if err != nil {
+		t.Fatalf("Turn: %v", err)
+	}
+	if calls != 2 {
+		t.Errorf("got %d requests, want exactly one retry", calls)
+	}
+	if res.Degraded != "max_tokens" {
+		t.Errorf("Degraded = %q, want \"max_tokens\"", res.Degraded)
+	}
+	var wire anthropicWire
+	decodeBody(t, rec, &wire)
+	if len(wire.Thinking) == 0 {
+		t.Errorf("retry sent no thinking, want thinking kept: only the cap was rejected, got %s", wire.Thinking)
+	}
+	if wire.MaxTokens != fallbackMaxTokens {
+		t.Errorf("retry max_tokens = %d, want the fallback %d", wire.MaxTokens, fallbackMaxTokens)
+	}
+}
+
+// Review Focus 3: a 400 that names neither knob is a real failure, not a degradation cue. One
+// request, no retry loop - and the body's text never reaches the error, because a gateway error
+// can quote the request, which holds the key.
+func TestDegraded400ThatNamesNothingStillFails(t *testing.T) {
+	rec := &recorded{}
+	calls := 0
+	srv := providerThat(t, func(w http.ResponseWriter) {
+		calls++
+		w.WriteHeader(http.StatusBadRequest)
+		io.WriteString(w, `{"type":"error","error":{"type":"invalid_request_error","message":"temperature is no longer supported"}}`)
+	}, rec)
+	defer srv.Close()
+
+	client, err := New(domain.AIDialectAnthropic)
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+	_, err = client.Turn(context.Background(), domain.AITurnRequest{
+		Creds:    testCreds(srv.URL, domain.AIDialectAnthropic),
+		Messages: []domain.AIMessage{{Role: "user", Content: "go"}},
+	})
+	if err == nil {
+		t.Fatal("Turn returned no error for a 400 that names no knob")
+	}
+	if calls != 1 {
+		t.Errorf("got %d requests, want one: a refusal to name a knob must not start a retry loop", calls)
+	}
+	if !errors.Is(err, domain.ErrAIRequestRejected) {
+		t.Errorf("Turn error %v does not wrap ErrAIRequestRejected", err)
+	}
+	if strings.Contains(err.Error(), "temperature") {
+		t.Errorf("error %q quotes the provider error body", err)
 	}
 }

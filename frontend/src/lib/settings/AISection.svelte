@@ -8,6 +8,7 @@
   import { onMount } from 'svelte';
   import SettingsSection from './SettingsSection.svelte';
   import AIGuardrails from './AIGuardrails.svelte';
+  import AIChatModeSection from './AIChatModeSection.svelte';
   import { t } from '../../i18n/messages';
   import type { SettingsSearchViewState } from '../settingsSearch';
   import type { AIDraftFields, SettingsDraft } from './settingsDraft';
@@ -240,6 +241,8 @@
           {/if}
         </div>
       </div>
+
+      <AIChatModeSection />
     {/if}
   </div>
 </SettingsSection>

@@ -5,8 +5,9 @@ import { setGateway, setRuntime } from '../backend/context';
 import { createFakeGateway } from '../backend/fakeGateway';
 import type { RuntimeGateway } from '../backend/gateway';
 import { subscribeToEvents } from './subscribe';
-import { aiTranscripts, dropAITranscript, ensureAIChatId, startNewAIChat } from '../stores/aiChatState';
+import { aiTranscripts, dropAITranscript, ensureAIChatId, startNewAIChat, aiChatIdForSession, currentAIChatBindings } from '../stores/aiChatState';
 import { aiHomeOpen, handoverAIHomeTo } from '../stores/aiHomeState';
+import { aiChatMode } from '../stores/aiChatMode';
 import { pendingAIConfirms, enqueueAIConfirm, type AIConfirmQuestion } from '../stores/aiConfirmState';
 import type { AIChatEvent } from '../lib/ai/chatState';
 import { get } from 'svelte/store';
@@ -93,8 +94,10 @@ function run() {
   dropAITranscript('ai-s2-other');
   assert(transcript('ai-s2-other') === undefined, 'a replaced chat releases its transcript');
 
-  // The chat id is per session, not per mount: collapsing the panel to use the file manager and
-  // coming back must land in the same conversation, and only New chat starts a different one.
+  // Per-session mode: the chat id is per session, not per mount - collapsing the panel to use
+  // the file manager and coming back must land in the same conversation, and only New chat
+  // starts a different one. Follow mode (the default) is pinned after the handover block.
+  aiChatMode.set('per-session');
   const first = ensureAIChatId('s-9');
   assert(ensureAIChatId('s-9') === first, 'a remounted panel gets the same id back');
   assert(ensureAIChatId('s-10') !== first, 'each session has its own id');
@@ -120,6 +123,33 @@ function run() {
   assert(ensureAIChatId('s-11') === home, 'the session window adopts the home chat id');
   assert(!!transcript(home), 'the conversation continues under the same id');
   assert(handoverAIHomeTo('s-12') === false, 'no later session takes the chat a second time');
+
+  // Follow mode (the default): one conversation per window. Every session and the home dock
+  // door read the same chat, and New chat replaces it for the whole window.
+  aiChatMode.set('follow');
+  const windowChat = ensureAIChatId('s-21');
+  assert(ensureAIChatId('s-22') === windowChat, 'follow mode: every session gets the one window chat');
+  assert(ensureAIChatId('') === windowChat, 'and the window-less dock door reads that same chat');
+  const freshWindow = startNewAIChat('s-21');
+  assert(freshWindow !== windowChat, 'follow New chat mints a fresh window chat');
+  assert(
+    ensureAIChatId('s-22') === freshWindow,
+    'the fresh chat replaces the old one for every session, not just the one that asked',
+  );
+  // The dock→session handover must keep working in follow mode: the window chat simply gains a
+  // door. Pinned before the wiring change so a refactor cannot quietly break it.
+  aiHomeOpen.set(true);
+  assert(handoverAIHomeTo('s-23') === true, 'follow mode: an appearing session still takes over the open dock');
+  assert(get(aiHomeOpen) === false, 'and the dock closes in follow mode too');
+  assert(aiChatIdForSession('s-23') === freshWindow, 'what is taken over is the unchanged window chat itself');
+  // A mode flip is legal exactly when every chat is closed - so the handover's writes must stay
+  // invisible to the *other* mode too. A per-session binding seeded in follow mode would surface
+  // after a flip as a stale ex-window chat the session never chose, and its transcript rows would
+  // permanently mark the session as "owns a chat", disabling adoption for it forever.
+  assert(
+    !('s-23' in currentAIChatBindings()),
+    'follow handover seeds no per-session binding: a later per-session flip must not inherit a stale chat',
+  );
 
   console.log('aiEvents.test.ts passed');
 }

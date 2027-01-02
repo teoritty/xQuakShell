@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"sync"
 	"time"
 
@@ -12,17 +13,21 @@ import (
 
 // aiMaxTurns bounds the model round-trips one user message may spend. A model stuck on a tool
 // that keeps failing loops forever, and every lap is a billed provider call and a growing
-// transcript, so the cap has to end the send rather than merely describe the loop.
-const aiMaxTurns = 16
+// transcript, so the cap has to end the send rather than merely describe the loop. It sits at
+// 24 rather than lower because a real investigation - list, open, probe, read, cross-check -
+// legitimately walks twenty batches before it answers, and an early cap stopped finished work
+// mid-task more often than it stopped a runaway loop.
+const aiMaxTurns = 24
 
 // aiTurnTimeout bounds one provider call. The HTTP transport deliberately times only connection
 // setup - a streamed answer must be allowed to run longer than a handshake - so without a deadline
 // here a stream that trickles bytes forever would keep a chat tab waiting forever.
 const aiTurnTimeout = 2 * time.Minute
 
-// errAITurnLimit ends a Send whose model never stopped asking for tools. The error event already
-// carries the words the user sees; the sentinel lets the caller log which send stopped and why.
-var errAITurnLimit = errors.New("AI chat reached its per-message turn limit")
+// ErrAITurnLimit ends a Send whose model never stopped asking for tools. The presentation layer
+// maps it, and the error event carries its text so the transcript line and the RPC failure name
+// the same stop; the sentinel is exported for exactly that mapping table.
+var ErrAITurnLimit = errors.New("AI chat reached its per-message turn limit")
 
 // ErrAIChatBusy refuses a second Send on a chat that already has one running. Two sends on one
 // chat would interleave appends to the same history and orphan the first send's cancel slot, so
@@ -63,6 +68,12 @@ type AIChatService struct {
 	mu        sync.Mutex
 	histories map[string][]domain.AIMessage
 	cancels   map[string]context.CancelFunc
+	// degraded remembers endpoints whose request knobs were refused, keyed by
+	// dialect|baseURL|model: all three decide whether a knob fits, so the same gateway under
+	// another model gets the full request again. Only "thinking" changes the next request
+	// (domain.AITurnRequest.DisableThinking); a max_tokens refusal is retried inside one Turn
+	// by the adapter and costs at most one round-trip per send thereafter.
+	degraded map[string]string
 }
 
 func NewAIChatService(cfg AIChatServiceConfig) *AIChatService {
@@ -77,6 +88,7 @@ func NewAIChatService(cfg AIChatServiceConfig) *AIChatService {
 		emit:      emit,
 		histories: make(map[string][]domain.AIMessage),
 		cancels:   make(map[string]context.CancelFunc),
+		degraded:  make(map[string]string),
 		history:   cfg.History,
 	}
 }
@@ -152,8 +164,19 @@ func (s *AIChatService) Cancel(chatID string) {
 }
 
 func (s *AIChatService) runLoop(ctx context.Context, chatID string, o domain.AIOrigin, creds domain.AICreds, client domain.AIClient) error {
+	nudges := 0
+	var lastFailures []string
 	for turn := 0; turn < aiMaxTurns; turn++ {
-		res, err := s.askModel(ctx, creds, client, chatID)
+		// A failing batch rides into the next request as an explicit instruction (see
+		// ai_chat_recovery.go): the transcript already carries the failure, but only the model
+		// decides whether it recovers, and in practice it often answered one exit code 1 with a
+		// resignation. The nudge asks the question the model would otherwise skip.
+		nudge := ""
+		if lastFailures != nil && nudges < aiMaxRecoveryNudges {
+			nudge = aiRecoveryNudge(lastFailures)
+			nudges++
+		}
+		res, err := s.askModelWithRetry(ctx, creds, client, chatID, nudge)
 		if err != nil {
 			if ctx.Err() != nil {
 				// The user pressed stop: the door that called Cancel already knows, and an
@@ -164,31 +187,129 @@ func (s *AIChatService) runLoop(ctx context.Context, chatID string, o domain.AIO
 			return fmt.Errorf("AI turn: %w", err)
 		}
 		if len(res.Calls) == 0 {
-			return s.finishAnswer(chatID, res.Text)
+			return s.finishAnswer(chatID, res.Text, res.Truncated)
+		}
+		// The prose beside a tool call is the agent's running commentary - what it is about to
+		// check, and after a failure what went wrong and what it will try instead. The asking
+		// turn stores it either way; without this event the panel shows bare tool rows and the
+		// user cannot tell which step the run is on.
+		if res.Text != "" {
+			s.emitEvent(chatID, domain.AIEventAnswer, "", res.Text, nil)
 		}
 		// The asking turn is stored with its calls, not flattened to its prose: the next request
 		// replays this history, and a tool result whose asking turn is missing is an orphan the
-		// provider rejects - which would kill the chat on its second step.
-		s.appendHistory(chatID, domain.AIMessage{Role: "assistant", Content: res.Text, ToolCalls: res.Calls})
-		if err := s.runCalls(ctx, chatID, o, res.Calls); err != nil {
+		// provider rejects - which would kill the chat on its second step. Its thinking blocks
+		// ride along in memory only: the replay has to send a signed block back byte-identical,
+		// and messagesToHistory drops them, so nothing of the reasoning reaches the history file.
+		s.appendHistory(chatID, domain.AIMessage{Role: "assistant", Content: res.Text, ToolCalls: res.Calls, ThinkingBlocks: res.Thinking})
+		failures, err := s.runCalls(ctx, chatID, o, res.Calls)
+		if err != nil {
 			return err
 		}
+		lastFailures = failures
 	}
-	s.emitEvent(chatID, domain.AIEventError, "", "turn limit reached", nil)
-	return fmt.Errorf("%w (%d turns): refusing to keep looping for one message", errAITurnLimit, aiMaxTurns)
+	// The detail carries the sentinel text because the presentation mapping matches on it, and
+	// the step count because "it stopped" is only actionable once the user knows it stopped on
+	// its budget rather than on an error.
+	s.emitEvent(chatID, domain.AIEventError, "", fmt.Sprintf("%s: turn limit reached at %d steps", ErrAITurnLimit.Error(), aiMaxTurns), nil)
+	return fmt.Errorf("%w (%d turns): refusing to keep looping for one message", ErrAITurnLimit, aiMaxTurns)
 }
 
-func (s *AIChatService) askModel(ctx context.Context, creds domain.AICreds, client domain.AIClient, chatID string) (domain.AITurnResult, error) {
+// askModel sends one turn. The nudge, when non-empty, is appended to this request only and never
+// to the transcript - a recovery instruction is plumbing, not conversation - so a provider replay
+// of the chat on the next turn does not accumulate instructions the model already answered.
+func (s *AIChatService) askModel(ctx context.Context, creds domain.AICreds, client domain.AIClient, chatID string, nudge string) (domain.AITurnResult, error) {
 	turnCtx, cancel := context.WithTimeout(ctx, aiTurnTimeout)
 	defer cancel()
-	return client.Turn(turnCtx, domain.AITurnRequest{
-		Creds:    creds,
-		Messages: s.promptFor(chatID),
-		Tools:    AIToolDefs(),
-	})
+	messages := s.promptFor(chatID)
+	if nudge != "" {
+		messages = append(messages, domain.AIMessage{Role: "user", Content: nudge})
+	}
+	key := degradationKey(creds)
+	s.mu.Lock()
+	wasDegraded := s.degraded[key]
+	s.mu.Unlock()
+	req := domain.AITurnRequest{
+		Creds:            creds,
+		Messages:         messages,
+		Tools:            AIToolDefs(),
+		DisableThinking:  wasDegraded == "thinking",
+		DisableRaisedCap: wasDegraded == "max_tokens",
+	}
+	// A sink per model call: the live thinking and draft rows describe this call, and carry the
+	// text accumulated so far rather than fragments (streamSink). flush runs on the error path
+	// too, so reasoning that streamed out before a failure or a stop still reaches the panel.
+	sink := newStreamSink(chatID, s.emit, time.Now)
+	req.OnDelta = sink.delta
+	req.OnThinking = sink.thinking
+	res, err := client.Turn(turnCtx, req)
+	sink.flush()
+	if err != nil {
+		return res, err
+	}
+	if res.Degraded != "" {
+		s.mu.Lock()
+		s.degraded[key] = res.Degraded
+		s.mu.Unlock()
+	}
+	return res, nil
 }
 
-func (s *AIChatService) runCalls(ctx context.Context, chatID string, o domain.AIOrigin, calls []domain.AIToolCall) error {
+// degradationKey identifies an endpoint by everything that decides whether a request knob fits:
+// dialect (the request shape itself), base URL (whose gateway answers), and model (which one the
+// gateway routes to).
+func degradationKey(creds domain.AICreds) string {
+	return creds.Dialect + "|" + creds.BaseURL + "|" + creds.Model
+}
+
+// aiTurnRetryDelays bounds how often, and after which waits, the loop re-asks one provider call
+// that failed outright - a dial failure, a 429, a stream reset mid-answer. Real tasks chain many
+// calls, and a single blip used to end the whole send: the transport does not retry by design and
+// the loop did not either, so the user re-prompted and paid for the whole transcript again. The
+// table is short because every attempt is a billed round-trip, and test code shortens the waits
+// because sitting out the real ones would only be testing the clock.
+var aiTurnRetryDelays = []time.Duration{time.Second, 3 * time.Second}
+
+// askModelWithRetry keeps a send alive across a transient provider failure. Re-asking is safe at
+// this point in the loop: nothing has been appended to the history before the call returns, so the
+// retry replays the identical request - no orphan asking turn, no tool run repeated.
+func (s *AIChatService) askModelWithRetry(ctx context.Context, creds domain.AICreds, client domain.AIClient, chatID string, nudge string) (domain.AITurnResult, error) {
+	for attempt := 0; ; attempt++ {
+		res, err := s.askModel(ctx, creds, client, chatID, nudge)
+		if err == nil {
+			return res, nil
+		}
+		// A cancelled send is not a failure to recover from: the user pressed stop, and re-asking
+		// the provider afterwards is a billed request against a send already abandoned.
+		if ctx.Err() != nil || attempt >= len(aiTurnRetryDelays) {
+			return domain.AITurnResult{}, err
+		}
+		slog.Warn("AI provider turn failed; retrying", "chatId", chatID, "attempt", attempt+1, "err", err)
+		if waitErr := waitOrCancel(ctx, aiTurnRetryDelays[attempt]); waitErr != nil {
+			return domain.AITurnResult{}, waitErr
+		}
+	}
+}
+
+// waitOrCancel sleeps between provider retries without ignoring cancellation: the stop button has
+// to reach the backoff itself, not only the call that follows it.
+func waitOrCancel(ctx context.Context, delay time.Duration) error {
+	timer := time.NewTimer(delay)
+	defer timer.Stop()
+	select {
+	case <-ctx.Done():
+		return ctx.Err()
+	case <-timer.C:
+		return nil
+	}
+}
+
+// runCalls runs one batch in the order the model asked for and returns the failures it produced
+// ("" summaries excluded) so the loop can decide whether the next request needs the recovery
+// nudge. A refusal is not a failure: aiToolFailure excludes the user's refusals, and the batch
+// result is for the nudge decision only - the tool results themselves go to the history either way.
+func (s *AIChatService) runCalls(ctx context.Context, chatID string, o domain.AIOrigin, calls []domain.AIToolCall) ([]string, error) {
+	var failures []string
 	for i, call := range calls {
 		// A cancel that lands while a previous tool is running must stop the rest of the batch:
 		// the user stopped the message, not just the model call. But the stopped batch still has
@@ -197,17 +318,20 @@ func (s *AIChatService) runCalls(ctx context.Context, chatID string, o domain.AI
 		// skipped calls would break every later message of this chat with a provider 400.
 		if ctx.Err() != nil {
 			s.fillCancelledCalls(chatID, calls[i:])
-			return ctx.Err()
+			return nil, ctx.Err()
 		}
 		s.emitEvent(chatID, domain.AIEventToolStart, call.Name, call.ArgsJSON, nil)
 		result := s.runTool(ctx, o, call)
+		if f := aiToolFailure(call, result); f != "" {
+			failures = append(failures, f)
+		}
 		// ToolCallID is not decoration: replaying these results later without the id gets the
 		// whole conversation rejected, so the loop binds it now instead of letting a later
 		// caller reconstruct it from position - position is exactly what two-call turns break.
 		s.appendHistory(chatID, domain.AIMessage{Role: "tool", Content: result, ToolCallID: call.ID, ToolName: call.Name})
 		s.emitEvent(chatID, domain.AIEventToolDone, call.Name, aiEventDetail(result), nil)
 	}
-	return nil
+	return failures, nil
 }
 
 // fillCancelledCalls answers the calls a cancelled batch will never run, one result per call id.
@@ -221,10 +345,16 @@ func (s *AIChatService) fillCancelledCalls(chatID string, skipped []domain.AIToo
 	}
 }
 
-func (s *AIChatService) finishAnswer(chatID, text string) error {
+func (s *AIChatService) finishAnswer(chatID, text string, truncated bool) error {
 	answer := domain.AIMessage{Role: "assistant", Content: text}
 	s.appendHistory(chatID, answer)
 	s.emitEvent(chatID, domain.AIEventAnswer, "", text, &answer)
+	if truncated {
+		// Between the answer and done so the renderer can attach the notice to the row it cuts,
+		// and deliberately not an error: the turn completed as far as the provider's output limit
+		// allowed (see domain.AIEventTruncated).
+		s.emitEvent(chatID, domain.AIEventTruncated, "", "", nil)
+	}
 	s.emitEvent(chatID, domain.AIEventDone, "", "", nil)
 	return nil
 }
@@ -285,12 +415,8 @@ func (s *AIChatService) emitEvent(chatID, kind, tool, detail string, msg *domain
 // rendered form worth sending.
 const aiEventDetailLimit = 240
 
-// aiEventDetail cuts on runes so a truncation cannot split a UTF-8 sequence and hand the renderer
-// a replacement character where a multibyte character was.
+// aiEventDetail bounds a trace at the tool-row limit; cutRunes explains why the cut is made on
+// runes rather than bytes.
 func aiEventDetail(text string) string {
-	runes := []rune(text)
-	if len(runes) <= aiEventDetailLimit {
-		return text
-	}
-	return string(runes[:aiEventDetailLimit]) + "…"
+	return cutRunes(text, aiEventDetailLimit)
 }

@@ -18,6 +18,8 @@ import { openSessionRpc, closeSessionRpc } from '../api/sessions';
 import { getGateway } from '../backend/context';
 import { renameTab } from '../lib/tiles/operations';
 import { transferPooledTerminal } from '../lib/terminalPool';
+import { rehomeAIChatBinding } from '../stores/aiChatState';
+import { aiPanelOpenFor } from '../stores/aiPanelState';
 import { translate } from '../i18n/messages';
 
 function handleError(e: unknown, context?: string) {
@@ -130,6 +132,12 @@ export async function reconnectSession(oldSessionId: string, opts: ReconnectOpti
 // both placed and in the list.
 function putInPlaceOf(old: Session, newSessionId: string): void {
   tileLayout.update((layout) => renameTab(layout, old.sessionId, newSessionId));
+  // The reconnected connection keeps its identity: the AI chat binding and the open panel follow
+  // the fresh sessionId. Remapped before the sessions update so the attachment watcher, which
+  // sees old leaving and new arriving in one diff, finds an already-consistent state instead
+  // of inventing an adoption. Without this, a server reboot silently ends the conversation.
+  rehomeAIChatBinding(old.sessionId, newSessionId);
+  aiPanelOpenFor.update((v) => (v === old.sessionId ? newSessionId : v));
   sessions.update((list) => {
     // The new session's first state event may have arrived before its id did, in which case it is
     // already in the list with fresher state than anything assumed here.

@@ -52,6 +52,7 @@ const sshDraft: ConnectionDetailsDraft = {
   pluginFields: {},
   storedSecretFields: [],
   pluginFieldsTouched: {},
+  requiredFieldIds: [],
   agentForwarding: null,
 };
 

@@ -8,6 +8,9 @@ import {
 } from './sessionActions';
 import { sessions, activeTabId, connections, selectedConnectionId, lastError } from '../stores/appState';
 import { tileLayout } from '../stores/tileLayout';
+import { aiChatMode } from '../stores/aiChatMode';
+import { ensureAIChatId, aiChatIdForSession } from '../stores/aiChatState';
+import { aiPanelOpenFor, openAIPanelFor, closeAIPanel } from '../stores/aiPanelState';
 import { get } from 'svelte/store';
 
 function assert(c: boolean, m: string) {
@@ -242,6 +245,32 @@ async function run() {
     assert(get(sessions).length === 0, 'the new session does not appear in a closed tab\'s place');
     const closed = fake.calls.filter((c) => c.method === 'CloseSession').map((c) => c.args[0]);
     assert(closed.join() === 'new', 'the orphaned new session is closed on the backend');
+  }
+
+  // reconnect renames the session id under the chat: the conversation and the open panel must
+  // follow the replacement, or a server reboot silently ends the chat (the reported bug).
+  {
+    reset();
+    sessions.set([
+      { sessionId: 'old', connectionId: 'c1', connectionName: 'A', state: 'error', errorMessage: '' } as any,
+    ]);
+    activeTabId.set('old');
+    const fake = createFakeGateway();
+    fake.program('OpenSession', 'new');
+    fake.program('CloseSession', undefined);
+    setGateway(fake);
+    aiChatMode.set('per-session');
+    const boundChat = ensureAIChatId('old');
+    openAIPanelFor('old');
+
+    await reconnectSession('old', { preserveTerminal: false });
+    assert(
+      aiChatIdForSession('new') === boundChat && aiChatIdForSession('old') === '',
+      'the chat binding follows the reconnected session id',
+    );
+    assert(get(aiPanelOpenFor) === 'new', 'the open panel follows the reconnected session id too');
+    closeAIPanel();
+    aiChatMode.set('follow');
   }
 
   // --- createSessionFromSelection -------------------------------------------

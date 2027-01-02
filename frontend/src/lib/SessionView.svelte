@@ -6,7 +6,7 @@
   import FileTree from './FileTree.svelte';
   import LocalFileTree from './LocalFileTree.svelte';
   import TransferPanel from './TransferPanel.svelte';
-  import { createEventDispatcher, onDestroy, onMount } from 'svelte';
+  import { onDestroy, onMount } from 'svelte';
   import type { Session } from '../stores/appState';
   import { closeSession } from '../actions/sessionActions';
   import { reconnectNow, stopAutoReconnect } from '../actions/reconnectActions';
@@ -17,27 +17,29 @@
   import { hasFilePanel } from './filePanelCapability';
   import AIPanel from './ai/AIPanel.svelte';
   import { handoverAIHomeTo } from '../stores/aiHomeState';
+  import { openAIPanelFor, closeAIPanel } from '../stores/aiPanelState';
   import { Loader2, XCircle, Circle } from 'lucide-svelte';
 
   export let session: Session;
   export let active: boolean = false;
-  /** When true, the tile has collapsed its file browser column. */
+  /** When true, the tile has collapsed its right column - the file browser or the AI chat. */
   export let filesCollapsed: boolean = false;
   /**
    * When true the right column carries the AI panel. The two are mutually exclusive by
-   * construction — the AI column is chosen first — and opening one never writes
-   * `filesCollapsed`, so closing the panel brings back exactly the file panes the user had.
+   * construction — the AI column is chosen first — and both yield to `filesCollapsed`: the
+   * header's collapse button is a switch for the whole right ear, chat included. This
+   * component never writes that flag; a chat that arrives while it is set is shown by the
+   * tile borrowing the un-collapse and handing it back on leave, so closing the panel
+   * brings back exactly the layout the user had.
    */
   export let aiOpen: boolean = false;
 
-  const dispatch = createEventDispatcher<{ aiHandover: void; aiFiles: void }>();
-
   // A connection made while the window-less chat dock was open takes this session over: the dock
   // closes and the chat continues here, in the AI column over the file browser, under the same
-  // chat id - the conversation moves, nothing resets. The first session mounted wins; the tile
-  // opens the column on the aiHandover event.
+  // chat id - the conversation moves, nothing resets. The first session mounted wins; the panel
+  // flag is a store now, so this writes it directly instead of asking the tile to.
   onMount(() => {
-    if (handoverAIHomeTo(session.sessionId)) dispatch('aiHandover');
+    if (handoverAIHomeTo(session.sessionId)) openAIPanelFor(session.sessionId);
   });
 
   // Rebuilt when the session changes, so the terminal is never wired to the previous tab's id.
@@ -141,7 +143,7 @@
     way.
   -->
   {#snippet aiColumn()}
-    {#if aiOpen}
+    {#if aiOpen && !filesCollapsed}
     <div
       class="split-handle-h"
       on:mousedown={startHResize}
@@ -153,7 +155,7 @@
         sessionId={session.sessionId}
         localRoot={localPanePath}
         filesToggle={showFilePanel}
-        on:files={() => dispatch('aiFiles')}
+        on:files={() => closeAIPanel()}
       />
     </div>
     {/if}
@@ -191,7 +193,7 @@
       through to the terminal/connecting states below.
     -->
     <div class="session-content">
-      <div class="embed-area" style="flex: {aiOpen ? splitRatio : 100}">
+      <div class="embed-area" style="flex: {aiOpen && !filesCollapsed ? splitRatio : 100}">
         <SessionEmbedPanel {session} {active} />
       </div>
       {@render aiColumn()}
@@ -206,7 +208,7 @@
       <!-- Yielding by splitRatio has to cover the AI column too: with the files column hidden, a
            flex:100 here no longer spells the ratio the drag sets - the AI panel would trail the
            handle instead of following it. -->
-      <div class="terminal-area" style="flex: {(filesVisible || aiOpen) ? splitRatio : 100}">
+      <div class="terminal-area" style="flex: {(filesVisible || (aiOpen && !filesCollapsed)) ? splitRatio : 100}">
         {#key session.sessionId}
           <Terminal io={sessionIO} {active} />
         {/key}
