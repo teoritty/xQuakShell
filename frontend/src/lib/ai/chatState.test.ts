@@ -4,6 +4,7 @@
 // something plausible.
 import assert from 'node:assert/strict';
 import {
+  aiTurnPhase,
   applyAIEvent,
   classifyToolResult,
   emptyAIChatState,
@@ -208,6 +209,21 @@ const twoCalls = historyToRows([
 assert.equal(twoCalls[0].detail, 'first result', 'the first result fills the first call, not the last');
 assert.equal(twoCalls[1].detail, 'second result', 'and the second fills the second');
 
+// An asking turn that carried narration restores as prose-then-tool, the order the live stream
+// built: the commentary introduces a command ("I will check the containers"), and restoring it
+// after the tool row would read as a summary of work already done.
+const narrated = historyToRows([
+  { role: 'assistant', content: 'I will check the active containers', toolCalls: [{ id: 'id_n', name: 'exec', argsJson: '{"command":"docker ps"}' }] },
+  { role: 'tool', content: '{"exitCode":0,"output":"web  Up"}', toolCallId: 'id_n', toolName: 'exec' },
+]);
+assert.deepEqual(
+  narrated.map((r) => r.kind),
+  ['answer', 'tool'],
+  'restored narration comes before the tool row it introduces'
+);
+assert.equal(narrated[0].detail, 'I will check the active containers', 'the commentary is the answer row');
+assert.equal(fullToolOutput([{ role: 'tool', content: '{"exitCode":0,"output":"web  Up"}', toolName: 'exec' }], narrated, narrated[1].seq), '{"exitCode":0,"output":"web  Up"}', 'the answer row does not shift the tool pairing');
+
 // A declined result keeps its refusal colour, and a failed one its failure - classifyToolResult
 // runs over saved text exactly as over event text.
 const declined = historyToRows([
@@ -248,5 +264,121 @@ for (const id of [
 assert.equal(toolLabelKey('brand_new_tool'), '', 'an unknown tool id has no label key');
 assert.equal(prettyToolName('list_connections'), 'list connections', 'an unknown tool reads as its words');
 assert.equal(prettyToolName('exec'), 'exec', 'a one-word tool is unchanged');
+
+// Live rows: thinking and answerDraft are replace-semantics events, so each call keeps exactly one
+// live row per kind and a later event for the same kind replaces the text rather than stacking a
+// new row. A dropped event then cannot corrupt the row - the next one carries the whole text.
+function testThinkingUpsertReplacesLiveRow() {
+  const live = run(emptyAIChatState(), [
+    ev({ kind: 'start', detail: 'go' }),
+    ev({ kind: 'thinking', detail: 'first part' }),
+    ev({ kind: 'thinking', detail: 'first part and second' }),
+  ]);
+  assert.deepEqual(live.rows, [
+    row({ seq: 1, kind: 'user', detail: 'go' }),
+    row({ seq: 2, kind: 'thinking', detail: 'first part and second', status: 'running' }),
+  ], 'two thinking events leave one live row carrying the full text so far');
+}
+
+// Finalization order is what pairs the live row with its final one: the answer's detail REPLACES
+// the draft bubble (a second row of the same text would read as the model saying it twice), a
+// toolStart finalizes the narration draft that preceded the calls, and the next model call's
+// events open NEW rows rather than writing over the previous call's.
+function testAnswerAndToolStartFinalizeLiveRows() {
+  const answered = run(emptyAIChatState(), [
+    ev({ kind: 'start', detail: 'go' }),
+    ev({ kind: 'thinking', detail: 'plan' }),
+    ev({ kind: 'answerDraft', detail: 'I will ' }),
+    ev({ kind: 'answerDraft', detail: 'I will open the log' }),
+    ev({ kind: 'answer', detail: 'I will open the log' }),
+  ]);
+  assert.deepEqual(answered.rows, [
+    row({ seq: 1, kind: 'user', detail: 'go' }),
+    row({ seq: 2, kind: 'thinking', detail: 'plan', status: '' }),
+    row({ seq: 3, kind: 'answer', detail: 'I will open the log', status: '' }),
+  ], 'answer replaces the draft in place and finalizes the thinking row');
+
+  const narrated = run(emptyAIChatState(), [
+    ev({ kind: 'start', detail: 'go' }),
+    ev({ kind: 'answerDraft', detail: 'checking' }),
+    ev({ kind: 'toolStart', tool: 'exec', detail: '{}' }),
+  ]);
+  assert.deepEqual(narrated.rows, [
+    row({ seq: 1, kind: 'user', detail: 'go' }),
+    row({ seq: 2, kind: 'answer', detail: 'checking', status: '' }),
+    row({ seq: 3, kind: 'tool', tool: 'exec', detail: '{}', status: 'running' }),
+  ], 'toolStart finalizes the narration draft, matching the stored order');
+
+  const secondCall = applyAIEvent(narrated, ev({ kind: 'thinking', detail: 'reading it now' }));
+  assert.deepEqual(secondCall.rows[3], row({ seq: 4, kind: 'thinking', detail: 'reading it now', status: 'running' }), "a second call's thinking opens a new row");
+}
+
+// An answer cut at the provider's output limit gets its own note row after the prose: the turn
+// completed as far as it could, and silently short text reads as a model that chose to stop.
+function testTruncatedAppendsNoteRow() {
+  const cut = run(emptyAIChatState(), [
+    ev({ kind: 'answer', detail: 'the log shows a timeout in the middle of the' }),
+    ev({ kind: 'truncated' }),
+  ]);
+  assert.deepEqual(cut.rows, [
+    row({ seq: 1, kind: 'answer', detail: 'the log shows a timeout in the middle of the' }),
+    row({ seq: 2, kind: 'truncated' }),
+  ]);
+}
+
+// Forward compat still holds after growing the closed set: a kind this build does not know changes
+// nothing, so a newer backend cannot reorder or lose the steps an older frontend can see.
+function testUnknownKindsStillIgnored() {
+  const before = run(emptyAIChatState(), [ev({ kind: 'start', detail: 'go' }), ev({ kind: 'thinking', detail: 'm' })]);
+  assert.equal(applyAIEvent(before, ev({ kind: 'brandNewKind', detail: 'x' })), before, 'an unknown kind returns the identical state');
+}
+
+// The honest cue. The phase is null exactly when the transcript already shows work - a running
+// tool row or a live thinking/draft row - so the spinner never lies about idle, and never hides
+// while the model is actually working.
+function testPhaseHidesWhileThinkingStreamLive() {
+  const liveThinking = run(emptyAIChatState(), [ev({ kind: 'start', detail: 'go' }), ev({ kind: 'thinking', detail: 'm' })]);
+  assert.equal(aiTurnPhase(liveThinking, true), null, 'a live thinking row already shows the work');
+  const liveDraft = run(emptyAIChatState(), [ev({ kind: 'start', detail: 'go' }), ev({ kind: 'answerDraft', detail: 'I' })]);
+  assert.equal(aiTurnPhase(liveDraft, true), null, 'a live draft row already shows the work');
+  const runningTool = run(emptyAIChatState(), [ev({ kind: 'start', detail: 'go' }), ev({ kind: 'toolStart', tool: 'exec', detail: '{}' })]);
+  assert.equal(aiTurnPhase(runningTool, true), null, 'a running tool row already shows the work');
+  assert.equal(aiTurnPhase(liveThinking, false), null, 'not busy, no cue');
+  const errored = run(emptyAIChatState(), [ev({ kind: 'start', detail: 'go' }), ev({ kind: 'error', detail: 'boom' })]);
+  assert.equal(aiTurnPhase(errored, true), null, 'an error row is not a wait on the model');
+}
+
+function testPhaseNamesModelWaitAfterToolDone() {
+  const afterTool = run(emptyAIChatState(), [
+    ev({ kind: 'start', detail: 'go' }),
+    ev({ kind: 'toolStart', tool: 'exec', detail: '{}' }),
+    ev({ kind: 'toolDone', tool: 'exec', detail: 'ok' }),
+  ]);
+  assert.deepEqual(aiTurnPhase(afterTool, true), { key: 'ai.panel.thinking' }, 'tool finished, model deciding: the cue names the wait');
+  const afterUser = applyAIEvent(emptyAIChatState(), ev({ kind: 'start', detail: 'go' }));
+  assert.deepEqual(aiTurnPhase(afterUser, true), { key: 'ai.panel.thinking' }, 'nothing but the user turn yet: waiting on the model');
+}
+
+// A finalized narration row with the turn still running is exactly where the old heuristic called
+// it "not working": the loop is between steps, and the cue says so.
+function testPhaseNamesNextStepAfterFinalizedAnswer() {
+  const mid = run(emptyAIChatState(), [
+    ev({ kind: 'start', detail: 'go' }),
+    ev({ kind: 'answer', detail: 'I will check the containers' }),
+    ev({ kind: 'toolStart', tool: 'exec', detail: '{}' }),
+    ev({ kind: 'toolDone', tool: 'exec', detail: 'ok' }),
+    ev({ kind: 'answer', detail: 'the containers are up' }),
+  ]);
+  assert.deepEqual(aiTurnPhase(mid, true), { key: 'ai.panel.nextStep' }, 'a finalized answer while busy means the loop continues');
+  assert.equal(aiTurnPhase(mid, false), null, 'and with the turn closed there is no cue at all');
+}
+
+testThinkingUpsertReplacesLiveRow();
+testAnswerAndToolStartFinalizeLiveRows();
+testTruncatedAppendsNoteRow();
+testUnknownKindsStillIgnored();
+testPhaseHidesWhileThinkingStreamLive();
+testPhaseNamesModelWaitAfterToolDone();
+testPhaseNamesNextStepAfterFinalizedAnswer();
 
 console.log('chatState.test.ts passed');

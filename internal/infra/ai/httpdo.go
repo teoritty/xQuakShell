@@ -106,20 +106,75 @@ func (t *transport) newRequest(ctx context.Context, endpoint string, payload any
 	return req, nil
 }
 
-// send performs the request and returns a body only when the provider answered with something this
-// package can parse. Any 2xx counts, because the OpenAI-compatible endpoints this dialect is aimed at
-// are as often a third-party gateway as api.openai.com. A refused request's body is never read at
-// all: some gateways echo the request in the error, and this request carries the credential.
+// maxErrorEnvelopeBytes bounds the one classified read of a 400 body. Error envelopes are
+// small; the cap exists so a hostile endpoint cannot make the classification read expensive.
+const maxErrorEnvelopeBytes = 1 << 16
+
+// send performs the request and returns a body only when the provider answered with something
+// this package can parse. Any 2xx counts, because the OpenAI-compatible endpoints this dialect is
+// aimed at are as often a third-party gateway as api.openai.com. A refused request's body reaches
+// the caller not at all: some gateways echo the request in the error, and this request carries
+// the credential. The single exception is sendClassified's bounded 400 read, whose bytes are
+// parsed for two field names and discarded - nothing that read returns can carry them.
 func (t *transport) send(req *http.Request) (*http.Response, error) {
-	resp, err := t.httpClient.Do(req)
+	resp, _, err := t.sendClassified(req, false, false)
+	return resp, err
+}
+
+// sendClassified is the turn entry point: same rules as send, plus one bounded read of a 400
+// body to learn which request knob the provider refused - sentThinking and raisedCap say which
+// knobs this request actually carried, so an absent knob is never blamed. The returned name is
+// all the body contributes; the body itself never travels further than this call.
+func (t *transport) sendClassified(req *http.Request, sentThinking, raisedCap bool) (*http.Response, string, error) {
+	// The taint analysis sees the bounded 400 classification read below and
+	// paints this function's dataflow with network bytes, but nothing that
+	// read produced can reach a URL: the endpoint is one of two fixed paths
+	// joined to the operator-configured base URL, the scheme is checked in
+	// newRequest, and a redirect leaving TLS is refused outright. Pointing
+	// one's own desktop client at one's own gateway is a product feature,
+	// not a privilege boundary.
+	resp, err := t.httpClient.Do(req) // #nosec G704
 	if err != nil {
-		return nil, fmt.Errorf("AI request failed: %w", err)
+		return nil, "", fmt.Errorf("AI request failed: %w", err)
 	}
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		resp.Body.Close()
-		return nil, ErrStatus(resp.StatusCode)
+		defer resp.Body.Close()
+		names := ""
+		if resp.StatusCode == http.StatusBadRequest {
+			if body, rerr := readCapped(resp.Body, maxErrorEnvelopeBytes); rerr == nil {
+				names = rejectedFeature(body, sentThinking, raisedCap)
+			}
+		}
+		return nil, names, ErrStatus(resp.StatusCode)
 	}
-	return resp, nil
+	return resp, "", nil
+}
+
+// rejectedFeature reports which of the knobs the caller sent a 400 error envelope names -
+// "thinking", "max_tokens", or "" when it blames something the caller does not control. Only the
+// envelope's type and message fields are read, and the message's text is matched and dropped,
+// never returned: an error envelope from a gateway can quote the request, and the request holds
+// the key.
+func rejectedFeature(body []byte, sentThinking, raisedCap bool) string {
+	var envelope struct {
+		Error struct {
+			Type    string `json:"type"`
+			Message string `json:"message"`
+		} `json:"error"`
+	}
+	if err := json.Unmarshal(body, &envelope); err != nil {
+		return ""
+	}
+	if !strings.Contains(envelope.Error.Type, "invalid_request") {
+		return ""
+	}
+	switch {
+	case sentThinking && strings.Contains(envelope.Error.Message, "thinking"):
+		return "thinking"
+	case raisedCap && strings.Contains(envelope.Error.Message, "max_tokens"):
+		return "max_tokens"
+	}
+	return ""
 }
 
 // readCapped reads limit+1 bytes so an endpoint that keeps sending is detected instead of read to
@@ -265,8 +320,14 @@ func argsOrEmpty(raw string) string {
 
 // streamState is what a dialect accumulates while it reads its event stream.
 type streamState struct {
-	text  strings.Builder
-	calls *callFragments
+	text strings.Builder
+	// thinking accumulates displayable reasoning (an OpenAI-compatible
+	// reasoning_content or an Anthropic thinking summary) apart from text:
+	// folding it into Text would hand the model's own answer a paragraph it
+	// never wrote, and the transcript renders the two as different rows.
+	thinking  strings.Builder
+	truncated bool
+	calls     *callFragments
 }
 
 func newStreamState() *streamState {
@@ -274,16 +335,22 @@ func newStreamState() *streamState {
 }
 
 // checkSize applies the same budget to a stream that readCapped applies to a single body, checked
-// after every event so a stream that never ends still stops.
+// after every event so a stream that never ends still stops. Reasoning counts toward the budget:
+// it is output the provider wrote, and a runaway reasoner must hit the cap exactly like a runaway
+// answer.
 func (s *streamState) checkSize() error {
-	if s.text.Len()+s.calls.argsLen() > maxResponseBytes {
+	if s.text.Len()+s.thinking.Len()+s.calls.argsLen() > maxResponseBytes {
 		return fmt.Errorf("%w: streamed reply larger than %d bytes", ErrResponseTooLarge, maxResponseBytes)
 	}
 	return nil
 }
 
 func (s *streamState) result() domain.AITurnResult {
-	return domain.AITurnResult{Text: s.text.String(), Calls: s.calls.calls()}
+	res := domain.AITurnResult{Text: s.text.String(), Calls: s.calls.calls(), Truncated: s.truncated}
+	if s.thinking.Len() > 0 {
+		res.Thinking = []domain.AIThinkingBlock{{Type: "thinking", Text: s.thinking.String()}}
+	}
+	return res
 }
 
 // joinEndpoint appends a dialect's path to the base URL from settings. Trailing slashes are what

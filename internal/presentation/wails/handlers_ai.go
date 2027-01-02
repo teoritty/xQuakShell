@@ -29,6 +29,10 @@ var (
 	errAIHistoryGone    = errors.New("that saved chat is no longer in the history")
 	errAIReauth         = errors.New("re-enter the master password to loosen the AI confirmation policy")
 	errAIOperation      = errors.New("the AI operation failed")
+	// The turn cap is a stop the user can argue with. Mapping it onto the generic failure would
+	// read as a broken application and invite a restart, which is the one action that cannot
+	// finish the half-done job; naming it tells the user to send "continue" instead.
+	errAITurnLimitUI = errors.New("the assistant used every step it gets for one message; send \"continue\" to let it finish")
 )
 
 // AISendMessage runs one user message through the agent loop for the chat door.
@@ -40,14 +44,33 @@ var (
 //
 // The call blocks for the whole turn and the steps arrive as events on the way, which is what lets
 // the panel show progress without a second, polling read of the transcript.
-func (a *AppAPI) AISendMessage(chatID, sessionID, text, localRoot string) error {
+//
+// The recover is at this boundary on purpose. Wails catches panics inside bound calls, but its
+// catch answers the frontend with an empty callback message that the webview runtime throws on
+// before it ever completes the pending promise - so a panic anywhere below here would leave the
+// panel awaiting a send that already died: busy forever, Stop unable to clear it, and no restart
+// short of the whole application. Completing the call here settles the promise, and the error
+// event closes the same turn on the stream side, which is the half the panel's transcript needs.
+func (a *AppAPI) AISendMessage(chatID, sessionID, text, localRoot string) (err error) {
+	// The pair of entry/failure lines is the answer to "did the panel's click reach Go at
+	// all" - the one question that separates a dead bridge from a dead turn, and the panel
+	// cannot tell them apart from its side of the callback.
+	slog.Info("AI chat send requested", "chat", chatID, "session", sessionID)
 	if a.aiChat == nil {
+		slog.Warn("AI chat send refused: services never wired", "chat", chatID)
 		return errAIUnavailable
 	}
 	if chatID == "" || strings.TrimSpace(text) == "" {
 		return errAIChatNeedsInput
 	}
-	err := a.aiChat.Send(a.reqCtx(), chatID, domain.AIOrigin{
+	defer func() {
+		if r := recover(); r != nil {
+			slog.Error("AI chat send panicked", "chat", chatID, "panic", r)
+			a.EmitAIChat(domain.AIEvent{ChatID: chatID, Kind: domain.AIEventError, Detail: errAIOperation.Error()})
+			err = errAIOperation
+		}
+	}()
+	err = a.aiChat.Send(a.reqCtx(), chatID, domain.AIOrigin{
 		Door:      domain.AIDoorChat,
 		SessionID: sessionID,
 		LocalRoot: localRoot,
@@ -55,6 +78,7 @@ func (a *AppAPI) AISendMessage(chatID, sessionID, text, localRoot string) error 
 	if err == nil {
 		return nil
 	}
+	slog.Warn("AI chat send failed", "chat", chatID, "err", err)
 	return aiChatUserError(err)
 }
 
@@ -73,6 +97,7 @@ var aiUserSentences = []struct {
 	{domain.ErrAIVaultLocked, errAIVaultLocked.Error()},
 	{domain.ErrAINotEnabled, errAINotConfigured.Error()},
 	{usecase.ErrAIChatBusy, errAIChatBusyUI.Error()},
+	{usecase.ErrAITurnLimit, errAITurnLimitUI.Error()},
 }
 
 // aiChatUserError keeps the failure modes the user can do something about apart from the ones they

@@ -742,3 +742,59 @@ func TestSaveAISettingsResyncsThePairingListener(t *testing.T) {
 		t.Errorf("bridge syncs = %d, want one after a successful AI settings save", bridge.syncs)
 	}
 }
+
+// aiPanicClient stands in for an adapter that dies on the wire. A provider payload that takes
+// the call's goroutine down is the realistic case, and what the handler owes the panel in that
+// case is both endings of a failed send: a settled RPC and a closing event. Wails' own panic
+// recovery completes neither (it answers the frontend with an empty callback the webview runtime
+// throws on before finishing the pending promise), so a panicked send would leave the panel
+// showing a turn that already died - busy forever, Stop unable to clear it.
+type aiPanicClient struct{}
+
+func (aiPanicClient) Turn(_ context.Context, _ domain.AITurnRequest) (domain.AITurnResult, error) {
+	panic("provider adapter exploded")
+}
+
+func TestAISendMessageTurnsAProviderPanicIntoASettledFailure(t *testing.T) {
+	h := newAIHarness(t, aiVaultWithAI(), func(string) (domain.AIClient, error) { return aiPanicClient{}, nil })
+
+	err := h.api.AISendMessage("chat-panic", "", "hello", "")
+	if !errors.Is(err, errAIOperation) {
+		t.Errorf("AISendMessage error = %v, want the generic failure sentence after a panic", err)
+	}
+	if line := aiChatErrorLine(h); line == "" {
+		t.Error("no error event reached the panel; its turn would run forever")
+	}
+
+	// The dead send must release its slot: a second message may fail again, but it must not
+	// be refused as one the user caused with "this chat is still working".
+	if err2 := h.api.AISendMessage("chat-panic", "", "again", ""); errors.Is(err2, usecase.ErrAIChatBusy) {
+		t.Errorf("chat still busy after the panic: %v", err2)
+	}
+}
+
+// aiToolLoopClient keeps asking for a tool that the service answers without touching any
+// broker port, so the send runs to the turn limit without needing a session.
+type aiToolLoopClient struct{}
+
+func (aiToolLoopClient) Turn(_ context.Context, _ domain.AITurnRequest) (domain.AITurnResult, error) {
+	return domain.AITurnResult{
+		Text:  "one more step",
+		Calls: []domain.AIToolCall{{ID: "call-1", Name: "no-such-tool", ArgsJSON: "{}"}},
+	}, nil
+}
+
+// The cap is a stop the user can argue with ("continue"), not a crash. A generic "the AI
+// operation failed" over a turn limit reads as a broken application and sends the user to
+// restart it, which is exactly the wrong next action.
+func TestTurnLimitReachesThePanelAsItsOwnSentence(t *testing.T) {
+	h := newAIHarness(t, aiVaultWithAI(), func(string) (domain.AIClient, error) { return aiToolLoopClient{}, nil })
+
+	err := h.api.AISendMessage("chat-limit", "", "loop forever", "")
+	if err == nil || err.Error() != errAITurnLimitUI.Error() {
+		t.Errorf("AISendMessage error = %v, want the turn-limit sentence", err)
+	}
+	if line := aiChatErrorLine(h); line != errAITurnLimitUI.Error() {
+		t.Errorf("error event detail = %q, want the same turn-limit sentence the RPC returns", line)
+	}
+}

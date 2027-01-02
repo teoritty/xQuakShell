@@ -3,6 +3,7 @@ package ai
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -14,6 +15,10 @@ import (
 // chatCompletionsPath is appended to the base URL from settings. The OpenAI-compatible convention is
 // that the base already carries the API version (…/v1), which is why this path has no version in it.
 const chatCompletionsPath = "/chat/completions"
+
+// finishLength is the OpenAI-family stop signal for "ran out of output room". Anthropic spells the
+// same condition max_tokens, so the constant is dialect-local rather than shared in httpdo.
+const finishLength = "length"
 
 // openAIChat implements the OpenAI-compatible Chat Completions dialect, which is also what most
 // self-hosted gateways speak, so the base URL is a setting rather than a constant.
@@ -130,13 +135,20 @@ type inToolCall struct {
 
 // inMessage and friends list only the fields this adapter reads. What a provider sends beyond them
 // is dropped on decode, which keeps the list a record of what a turn actually depends on.
+//
+// reasoning_content is the community-wide key for a reasoner's deliberation (DeepSeek-R1, Qwen and
+// most gateways); reasoning is the Kimi-family spelling. Neither is ever part of content: the two
+// render as different rows and replay only content.
 type inMessage struct {
-	Content   string       `json:"content"`
-	ToolCalls []inToolCall `json:"tool_calls"`
+	Content          string       `json:"content"`
+	ReasoningContent string       `json:"reasoning_content"`
+	Reasoning        string       `json:"reasoning"`
+	ToolCalls        []inToolCall `json:"tool_calls"`
 }
 
 type inChoice struct {
-	Message inMessage `json:"message"`
+	Message      inMessage `json:"message"`
+	FinishReason string    `json:"finish_reason"`
 }
 
 type inResponse struct {
@@ -152,12 +164,15 @@ type deltaToolCall struct {
 }
 
 type delta struct {
-	Content   string          `json:"content"`
-	ToolCalls []deltaToolCall `json:"tool_calls"`
+	Content          string          `json:"content"`
+	ReasoningContent string          `json:"reasoning_content"`
+	Reasoning        string          `json:"reasoning"`
+	ToolCalls        []deltaToolCall `json:"tool_calls"`
 }
 
 type chunkChoice struct {
-	Delta delta `json:"delta"`
+	Delta        delta  `json:"delta"`
+	FinishReason string `json:"finish_reason"`
 }
 
 type chunk struct {
@@ -175,36 +190,47 @@ func (c *openAIChat) Turn(ctx context.Context, req domain.AITurnRequest) (domain
 		Model:    req.Creds.Model,
 		Messages: portMessages(req.Messages),
 		Tools:    tools,
-		Stream:   req.OnDelta != nil,
+		// Either live callback asks for the event stream: a caller that only
+		// wants thinking still needs it as it arrives, and a non-streamed
+		// answer would deliver the reasoning all at once at the end.
+		Stream: req.OnDelta != nil || req.OnThinking != nil,
 	}
 	httpReq, err := c.tr.newRequest(ctx, joinEndpoint(req.Creds.BaseURL, chatCompletionsPath), payload, bearerAuth(req.Creds.APIKey))
 	if err != nil {
 		return domain.AITurnResult{}, err
 	}
-	resp, err := c.tr.send(httpReq)
+	// This dialect sends no thinking knob and no max_tokens, so there is nothing to degrade:
+	// the 400 classification is only asked to say that, and the request is refused with the
+	// shared sentinel. A gateway that rejects reasoning output has no request knob here to name;
+	// the turn simply fails, and the service surfaces it.
+	resp, _, err := c.tr.sendClassified(httpReq, false, false)
 	if err != nil {
+		var status ErrStatus
+		if errors.As(err, &status) && int(status) == http.StatusBadRequest {
+			return domain.AITurnResult{}, fmt.Errorf("%w: %w", domain.ErrAIRequestRejected, err)
+		}
 		return domain.AITurnResult{}, err
 	}
 	defer resp.Body.Close()
 
-	if req.OnDelta == nil {
+	if req.OnDelta == nil && req.OnThinking == nil {
 		raw, err := readCapped(resp.Body, maxResponseBytes)
 		if err != nil {
 			return domain.AITurnResult{}, err
 		}
 		return parseCompletion(raw)
 	}
-	return c.stream(ctx, resp.Body, req.OnDelta)
+	return c.stream(ctx, resp.Body, req.OnDelta, req.OnThinking)
 }
 
-func (c *openAIChat) stream(ctx context.Context, body io.Reader, onDelta func(string)) (domain.AITurnResult, error) {
+func (c *openAIChat) stream(ctx context.Context, body io.Reader, onDelta, onThinking func(string)) (domain.AITurnResult, error) {
 	state := newStreamState()
 	if err := scanSSE(ctx, body, func(payload []byte) error {
 		var next chunk
 		if err := json.Unmarshal(payload, &next); err != nil {
 			return fmt.Errorf("decode AI stream event: %w", err)
 		}
-		absorbChunk(state, next, onDelta)
+		absorbChunk(state, next, onDelta, onThinking)
 		return state.checkSize()
 	}); err != nil {
 		return domain.AITurnResult{}, err
@@ -212,11 +238,26 @@ func (c *openAIChat) stream(ctx context.Context, body io.Reader, onDelta func(st
 	return state.result(), nil
 }
 
-func absorbChunk(state *streamState, next chunk, onDelta func(string)) {
+func absorbChunk(state *streamState, next chunk, onDelta, onThinking func(string)) {
 	for _, choice := range next.Choices {
 		if choice.Delta.Content != "" {
 			state.text.WriteString(choice.Delta.Content)
-			onDelta(choice.Delta.Content)
+			if onDelta != nil {
+				onDelta(choice.Delta.Content)
+			}
+		}
+		reasoning := choice.Delta.ReasoningContent
+		if reasoning == "" {
+			reasoning = choice.Delta.Reasoning
+		}
+		if reasoning != "" {
+			state.thinking.WriteString(reasoning)
+			if onThinking != nil {
+				onThinking(reasoning)
+			}
+		}
+		if choice.FinishReason == finishLength {
+			state.truncated = true
 		}
 		for _, call := range choice.Delta.ToolCalls {
 			state.calls.note(call.Index, call.ID, call.Function.Name)
@@ -225,9 +266,11 @@ func absorbChunk(state *streamState, next chunk, onDelta func(string)) {
 	}
 }
 
-// parseCompletion reads a whole non-streamed answer. finish_reason is deliberately not consulted:
-// this dialect reports the calls it wants in message.tool_calls, and a turn that carries both prose
-// and calls is normal, so the field adds nothing the result does not already say.
+// parseCompletion reads a whole non-streamed answer. finish_reason is consulted only for length:
+// the calls this turn wants already travel in message.tool_calls, and a turn carrying both prose
+// and calls is normal, so no other value of the field adds anything the result does not say.
+// length is the exception — an answer cut at the output cap is otherwise indistinguishable from a
+// complete one.
 func parseCompletion(raw []byte) (domain.AITurnResult, error) {
 	var parsed inResponse
 	if err := json.Unmarshal(raw, &parsed); err != nil {
@@ -236,8 +279,16 @@ func parseCompletion(raw []byte) (domain.AITurnResult, error) {
 	if len(parsed.Choices) == 0 {
 		return domain.AITurnResult{}, fmt.Errorf("AI provider returned no choices")
 	}
-	message := parsed.Choices[0].Message
-	res := domain.AITurnResult{Text: message.Content}
+	choice := parsed.Choices[0]
+	message := choice.Message
+	res := domain.AITurnResult{Text: message.Content, Truncated: choice.FinishReason == finishLength}
+	reasoning := message.ReasoningContent
+	if reasoning == "" {
+		reasoning = message.Reasoning
+	}
+	if reasoning != "" {
+		res.Thinking = []domain.AIThinkingBlock{{Type: "thinking", Text: reasoning}}
+	}
 	for _, call := range message.ToolCalls {
 		res.Calls = append(res.Calls, domain.AIToolCall{
 			ID:       call.ID,

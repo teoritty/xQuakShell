@@ -3,7 +3,7 @@
 
 .DEFAULT_GOAL := help
 
-.PHONY: help build bridge dev clean rebuild portable install check gates test test-go test-frontend typecheck-frontend coverage mutate e2e-agent e2e-sync opaque-vectors lint sec gosec govulncheck budgets-update deps-linux require-wails
+.PHONY: help build bridge dev clean rebuild portable install check gates test test-go test-frontend typecheck-frontend coverage mutate e2e-agent e2e-sync e2e-ai opaque-vectors lint sec gosec govulncheck budgets-update deps-linux require-wails
 
 # ---------------------------------------------------------------------------
 # Host detection
@@ -81,6 +81,7 @@ help:
 	@echo coverage - per-package coverage floors for the plugin stack
 	@echo mutate - mutation testing, slow, runs nightly in CI
 	@echo e2e-agent - agent forwarding against real OpenSSH, needs Docker
+	@echo e2e-ai - AI chat pipeline over dev IPC against fake providers, opens the dev app
 	@echo budgets-update - re-record both halves of the size baseline
 	@echo lint - staticcheck
 	@echo sec - govulncheck + gosec
@@ -232,6 +233,12 @@ e2e-agent:
 # the systemd unit and the Windows service). Real OPAQUE at full cost: minutes, not seconds.
 e2e-sync:
 	go test -tags e2e_sync ./test/e2e/sync/ -count=1 -v -timeout 20m
+
+# The whole AI chat pipeline against fake reasoning providers: boots the real app under `wails
+# dev`, drives it over the dev IPC WebSocket and asserts the ai:chat event stream. Needs a desktop
+# session (WebView2) and renames build/bin/data aside for the run, restoring it after. Not in CI.
+e2e-ai: require-wails
+	go test -tags e2e_ai ./test/e2e/aichat/ -count=1 -v -timeout 15m
 
 # Both targets type-check the whole module, which needs frontend/dist to exist
 # for the go:embed in main.go. Run `make install && cd frontend && npm run build`

@@ -3,6 +3,7 @@ package ai
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -20,9 +21,19 @@ const (
 	// setting: the request is meaningless without it and no user has a reason to change it.
 	anthropicVersion = "2023-06-01"
 
-	// defaultMaxTokens bounds the reply. Messages requires max_tokens, so the adapter has to supply
-	// one; it is a request limit rather than a budget anyone chose, and the port has no field for it.
-	defaultMaxTokens = 8192
+	// fallbackMaxTokens bounds the reply when no thinking competes for it. Messages requires
+	// max_tokens, so the adapter has to supply one; it is a request limit rather than a budget
+	// anyone chose, and the port has no field for it.
+	fallbackMaxTokens = 8192
+
+	// thinkingMaxTokens replaces the fallback whenever the request asks for thinking: thinking
+	// tokens count against max_tokens, and an 8192 cap shared with a summary can leave the actual
+	// answer cut mid-sentence before the model has said anything.
+	thinkingMaxTokens = 16000
+
+	// stopMaxTokens is the Messages spelling of "ran out of output room". The OpenAI family
+	// spells the same stop condition length, so the constant lives with this dialect.
+	stopMaxTokens = "max_tokens"
 )
 
 // anthropicClient implements the Anthropic Messages dialect.
@@ -50,11 +61,37 @@ func apiKeyAuth(apiKey string) http.Header {
 type antBlock struct {
 	Type      string          `json:"type"`
 	Text      string          `json:"text,omitempty"`
+	Thinking  string          `json:"thinking,omitempty"`
+	Signature string          `json:"signature,omitempty"`
 	ToolUseID string          `json:"tool_use_id,omitempty"`
 	Content   string          `json:"content,omitempty"`
 	ID        string          `json:"id,omitempty"`
 	Name      string          `json:"name,omitempty"`
 	Input     json.RawMessage `json:"input,omitempty"`
+	// Raw, when set, is the whole block as it came off the wire, and MarshalJSON sends exactly
+	// those bytes for it. Thinking blocks must replay byte-identical - the signature is an opaque
+	// blob validated over the encoded bytes - and Go re-encoding the parsed fields could break
+	// that validation, the same reason the OpenAI adapter replays tool arguments as text.
+	Raw json.RawMessage `json:"-"`
+}
+
+// MarshalJSON lets a Raw block pass through unchanged while every other block keeps the
+// struct encoding. The alias type stops MarshalJSON from recursing into itself.
+func (b antBlock) MarshalJSON() ([]byte, error) {
+	if len(b.Raw) > 0 {
+		return b.Raw, nil
+	}
+	type antBlockWire antBlock
+	return json.Marshal(antBlockWire(b))
+}
+
+// antThinking is the thinking request object. adaptive lets the model decide whether and how much
+// to think (the budget_tokens form is a 400 on current models); summarized asks for the readable
+// summary, because the default omits the thinking text entirely and a live thinking row would
+// stream empty strings.
+type antThinking struct {
+	Type    string `json:"type"`
+	Display string `json:"display"`
 }
 
 type antMessage struct {
@@ -72,6 +109,7 @@ type antRequest struct {
 	Model     string       `json:"model"`
 	System    string       `json:"system,omitempty"`
 	MaxTokens int          `json:"max_tokens"`
+	Thinking  *antThinking `json:"thinking,omitempty"`
 	Messages  []antMessage `json:"messages"`
 	Tools     []antTool    `json:"tools,omitempty"`
 	Stream    bool         `json:"stream,omitempty"`
@@ -86,7 +124,7 @@ type antRequest struct {
 // blocks — a tool_result with no preceding tool_use in the assistant message before it is an orphan
 // this endpoint refuses, so the calls have to be replayed with their prose, in the order the model
 // produced them.
-func splitMessages(msgs []domain.AIMessage) (string, []antMessage, error) {
+func splitMessages(msgs []domain.AIMessage, replayThinking bool) (string, []antMessage, error) {
 	var system strings.Builder
 	out := make([]antMessage, 0, len(msgs))
 	for _, m := range msgs {
@@ -101,7 +139,7 @@ func splitMessages(msgs []domain.AIMessage) (string, []antMessage, error) {
 				{Type: "tool_result", ToolUseID: m.ToolCallID, Content: m.Content},
 			}})
 		case "assistant":
-			blocks, err := assistantBlocks(m)
+			blocks, err := assistantBlocks(m, replayThinking)
 			if err != nil {
 				return "", nil, err
 			}
@@ -117,11 +155,29 @@ func splitMessages(msgs []domain.AIMessage) (string, []antMessage, error) {
 // prose followed by a tool_use block per call. A call with no arguments still produces a block -
 // this wire wants an empty input object rather than an absent one, and dropping the block would
 // orphan the tool_result that follows it.
-func assistantBlocks(m domain.AIMessage) ([]antBlock, error) {
-	if len(m.ToolCalls) == 0 {
-		return []antBlock{{Type: "text", Text: m.Content}}, nil
+func assistantBlocks(m domain.AIMessage, replayThinking bool) ([]antBlock, error) {
+	blocks := make([]antBlock, 0, len(m.ThinkingBlocks)+len(m.ToolCalls)+1)
+	// A thinking block belongs to the conversation that produced it AND to a
+	// request that asks for thinking: the endpoint validates the signature over
+	// exactly the bytes its provider sent. So blocks replay first, and only
+	// under both conditions. A block with no Raw bytes was not produced by this
+	// dialect at all (this adapter's blocks always carry Raw - a mid-chat
+	// dialect switch is the only way one arrives bare), and a request without
+	// the knob is the shape of an endpoint that refused thinking: neither gets
+	// blocks. Dropping them is the pre-thinking request shape this adapter
+	// shipped before thinking existed - failing the whole conversation instead
+	// would turn a settings change into a permanently broken chat.
+	if replayThinking {
+		for _, tb := range m.ThinkingBlocks {
+			if len(tb.Raw) == 0 {
+				continue
+			}
+			blocks = append(blocks, antBlock{Raw: tb.Raw})
+		}
 	}
-	blocks := make([]antBlock, 0, len(m.ToolCalls)+1)
+	if len(m.ToolCalls) == 0 {
+		return append(blocks, antBlock{Type: "text", Text: m.Content}), nil
+	}
 	if m.Content != "" {
 		blocks = append(blocks, antBlock{Type: "text", Text: m.Content})
 	}
@@ -159,25 +215,45 @@ func antTools(tools []domain.AIToolDef) ([]antTool, error) {
 	return out, nil
 }
 
-// antResponse lists only what this adapter reads; a message carries far more (id, usage, model) that
-// a turn has no use for.
-type antResponse struct {
-	Content []antBlock `json:"content"`
-}
-
 // antEvent is one streamed event. Every event type the API sends is described by these fields; the
 // ones a given event does not use stay zero, which is cheaper than a decoder per event type.
 type antEvent struct {
-	Type         string    `json:"type"`
-	Index        int       `json:"index"`
-	ContentBlock antBlock  `json:"content_block"`
-	Delta        antDelta  `json:"delta"`
-	Error        *antError `json:"error"`
+	Type         string   `json:"type"`
+	Index        int      `json:"index"`
+	ContentBlock antBlock `json:"content_block"`
+	// ContentBlockRaw keeps the block exactly as the event carried it, which is the only way a
+	// whole-block redacted_thinking (it arrives with no deltas at all) can later replay verbatim.
+	// It is filled by UnmarshalJSON rather than a second content_block tag, which vet rejects as
+	// a repeated tag.
+	ContentBlockRaw json.RawMessage `json:"-"`
+	Delta           antDelta        `json:"delta"`
+	Error           *antError       `json:"error"`
+}
+
+// UnmarshalJSON decodes the event twice on purpose: once into the typed fields and once to keep
+// the content_block payload's exact bytes. The alias type keeps the decode from recursing.
+func (e *antEvent) UnmarshalJSON(data []byte) error {
+	type antEventWire antEvent
+	var wire antEventWire
+	if err := json.Unmarshal(data, &wire); err != nil {
+		return err
+	}
+	var block struct {
+		ContentBlock json.RawMessage `json:"content_block"`
+	}
+	if err := json.Unmarshal(data, &block); err != nil {
+		return err
+	}
+	wire.ContentBlockRaw = block.ContentBlock
+	*e = antEvent(wire)
+	return nil
 }
 
 type antDelta struct {
 	Type        string `json:"type"`
 	Text        string `json:"text"`
+	Thinking    string `json:"thinking"`
+	Signature   string `json:"signature"`
 	PartialJSON string `json:"partial_json"`
 }
 
@@ -186,79 +262,128 @@ type antError struct {
 	Message string `json:"message"`
 }
 
+// Turn runs one model turn, degrading once inside the call when the provider's 400 names a knob
+// this request sent. The service layer memoizes the outcome (AITurnResult.Degraded), so the
+// refusal round-trip is paid once per endpoint rather than once per send.
 func (c *anthropicClient) Turn(ctx context.Context, req domain.AITurnRequest) (domain.AITurnResult, error) {
+	res, names, err := c.turnOnce(ctx, req, "")
+	if err == nil || names == "" {
+		return res, err
+	}
+	res2, _, err2 := c.turnOnce(ctx, req, names)
+	if err2 != nil {
+		return domain.AITurnResult{}, err2
+	}
+	res2.Degraded = names
+	return res2, nil
+}
+
+// degraded records which knob a previous 400 in this same Turn named: "thinking" asks for the
+// pre-thinking shape, "max_tokens" keeps thinking but drops the raised cap. An empty value asks
+// for the best shape the port describes.
+func (c *anthropicClient) turnOnce(ctx context.Context, req domain.AITurnRequest, degraded string) (domain.AITurnResult, string, error) {
 	tools, err := antTools(req.Tools)
 	if err != nil {
-		return domain.AITurnResult{}, err
+		return domain.AITurnResult{}, "", err
 	}
-	system, messages, err := splitMessages(req.Messages)
+	// The knob decision gates the replayed blocks too: an endpoint that refused
+	// thinking is the least likely to accept the blocks it never returned.
+	wantThinking := !req.DisableThinking && degraded != "thinking"
+	system, messages, err := splitMessages(req.Messages, wantThinking)
 	if err != nil {
-		return domain.AITurnResult{}, err
+		return domain.AITurnResult{}, "", err
 	}
 	payload := antRequest{
 		Model:     req.Creds.Model,
 		System:    system,
-		MaxTokens: defaultMaxTokens,
+		MaxTokens: fallbackMaxTokens,
 		Messages:  messages,
 		Tools:     tools,
-		Stream:    req.OnDelta != nil,
+		// Either live callback asks for the event stream: a caller that only wants thinking still
+		// needs it as it arrives, and a non-streamed answer would deliver the summary in one
+		// burst at the end.
+		Stream: req.OnDelta != nil || req.OnThinking != nil,
+	}
+	if wantThinking {
+		payload.Thinking = &antThinking{Type: "adaptive", Display: "summarized"}
+		if degraded != "max_tokens" && !req.DisableRaisedCap {
+			payload.MaxTokens = thinkingMaxTokens
+		}
 	}
 	httpReq, err := c.tr.newRequest(ctx, joinEndpoint(req.Creds.BaseURL, messagesPath), payload, apiKeyAuth(req.Creds.APIKey))
 	if err != nil {
-		return domain.AITurnResult{}, err
+		return domain.AITurnResult{}, "", err
 	}
-	resp, err := c.tr.send(httpReq)
+	resp, names, err := c.tr.sendClassified(httpReq, wantThinking, payload.MaxTokens == thinkingMaxTokens)
 	if err != nil {
-		return domain.AITurnResult{}, err
+		var status ErrStatus
+		if errors.As(err, &status) && int(status) == http.StatusBadRequest {
+			return domain.AITurnResult{}, names, fmt.Errorf("%w: %w", domain.ErrAIRequestRejected, err)
+		}
+		return domain.AITurnResult{}, names, err
 	}
 	defer resp.Body.Close()
 
-	if req.OnDelta == nil {
+	if req.OnDelta == nil && req.OnThinking == nil {
 		raw, err := readCapped(resp.Body, maxResponseBytes)
 		if err != nil {
-			return domain.AITurnResult{}, err
+			return domain.AITurnResult{}, "", err
 		}
-		return parseMessage(raw)
+		res, err := parseMessage(raw)
+		return res, "", err
 	}
-	return c.stream(ctx, resp.Body, req.OnDelta)
+	res, err := c.stream(ctx, resp.Body, req.OnDelta, req.OnThinking)
+	return res, "", err
 }
 
-func (c *anthropicClient) stream(ctx context.Context, body io.Reader, onDelta func(string)) (domain.AITurnResult, error) {
+func (c *anthropicClient) stream(ctx context.Context, body io.Reader, onDelta, onThinking func(string)) (domain.AITurnResult, error) {
 	state := newStreamState()
+	thinking := newThinkingBlocks()
 	if err := scanSSE(ctx, body, func(payload []byte) error {
 		var event antEvent
 		if err := json.Unmarshal(payload, &event); err != nil {
 			return fmt.Errorf("decode AI stream event: %w", err)
 		}
-		if err := absorbEvent(state, event, onDelta); err != nil {
+		if err := absorbEvent(state, thinking, event, onDelta, onThinking); err != nil {
 			return err
 		}
-		return state.checkSize()
+		// Not state.checkSize: that counts the streamState thinking builder this dialect never
+		// fills, while its thinking accumulates in thinkingBlocks. Same budget, different home.
+		if state.text.Len()+state.calls.argsLen()+thinking.size() > maxResponseBytes {
+			return fmt.Errorf("%w: streamed reply larger than %d bytes", ErrResponseTooLarge, maxResponseBytes)
+		}
+		return nil
 	}); err != nil {
 		return domain.AITurnResult{}, err
 	}
-	return state.result(), nil
+	res := state.result()
+	blocks, err := thinking.blocks()
+	if err != nil {
+		return domain.AITurnResult{}, err
+	}
+	res.Thinking = blocks
+	return res, nil
 }
 
 // absorbEvent folds one streamed event into the answer being assembled. content_block_start is where
 // a tool call's identity appears and input_json_delta is where its arguments drip in, which is why
 // the two have to be joined by index rather than read as they arrive.
-func absorbEvent(state *streamState, event antEvent, onDelta func(string)) error {
+func absorbEvent(state *streamState, thinking *thinkingBlocks, event antEvent, onDelta, onThinking func(string)) error {
 	switch event.Type {
 	case "content_block_start":
-		if event.ContentBlock.Type == "tool_use" {
+		switch event.ContentBlock.Type {
+		case "tool_use":
 			state.calls.note(event.Index, event.ContentBlock.ID, event.ContentBlock.Name)
+		case "thinking":
+			// A normal thinking block starts empty and fills through the deltas below.
+			thinking.start(event.Index, "thinking", nil)
+		case "redacted_thinking":
+			// A redacted_thinking block arrives whole at start and gets no deltas afterward, so
+			// the event bytes are the whole block.
+			thinking.start(event.Index, "redacted_thinking", event.ContentBlockRaw)
 		}
 	case "content_block_delta":
-		switch event.Delta.Type {
-		case "text_delta":
-			if event.Delta.Text != "" {
-				state.text.WriteString(event.Delta.Text)
-				onDelta(event.Delta.Text)
-			}
-		case "input_json_delta":
-			state.calls.appendArgs(event.Index, event.Delta.PartialJSON)
-		}
+		absorbDelta(state, thinking, event, onDelta, onThinking)
 	case "error":
 		// Only the provider's own error class is reported, never the message: an error body from a
 		// gateway in front of the provider can quote the request, and the request holds the key.
@@ -270,24 +395,44 @@ func absorbEvent(state *streamState, event antEvent, onDelta func(string)) error
 	return nil
 }
 
-// parseMessage reads a whole non-streamed answer. stop_reason is not consulted either: a tool_use
-// block in content is the call, and stop_reason only says the model stopped to wait for it, so
-// reading the blocks is what makes the calls non-empty for a tool_use turn.
+// antMessageIn keeps each content block's raw bytes as well as its fields: a thinking block has to
+// be captured exactly as it arrived so the next request can replay it without re-encoding an
+// opaque signature.
+type antMessageIn struct {
+	Content    []json.RawMessage `json:"content"`
+	StopReason string            `json:"stop_reason"`
+}
+
+// parseMessage reads a whole non-streamed answer. stop_reason is consulted for exactly one value:
+// max_tokens, the only way an answer cut at the output cap (thinking counts toward it) is told
+// apart from a finished turn. Every other value says nothing the blocks do not already say - a
+// tool_use block in content is the call, whatever stop_reason claims.
 func parseMessage(raw []byte) (domain.AITurnResult, error) {
-	var parsed antResponse
+	var parsed antMessageIn
 	if err := json.Unmarshal(raw, &parsed); err != nil {
 		return domain.AITurnResult{}, fmt.Errorf("decode AI response: %w", err)
 	}
-	res := domain.AITurnResult{}
+	res := domain.AITurnResult{Truncated: parsed.StopReason == stopMaxTokens}
 	for _, block := range parsed.Content {
-		switch block.Type {
+		var decoded antBlock
+		if err := json.Unmarshal(block, &decoded); err != nil {
+			return domain.AITurnResult{}, fmt.Errorf("decode AI response: %w", err)
+		}
+		switch decoded.Type {
 		case "text":
-			res.Text += block.Text
+			res.Text += decoded.Text
 		case "tool_use":
 			res.Calls = append(res.Calls, domain.AIToolCall{
-				ID:       block.ID,
-				Name:     block.Name,
-				ArgsJSON: argsOrEmpty(string(block.Input)),
+				ID:       decoded.ID,
+				Name:     decoded.Name,
+				ArgsJSON: argsOrEmpty(string(decoded.Input)),
+			})
+		case "thinking", "redacted_thinking":
+			res.Thinking = append(res.Thinking, domain.AIThinkingBlock{
+				Type:      decoded.Type,
+				Text:      decoded.Thinking,
+				Signature: decoded.Signature,
+				Raw:       block,
 			})
 		}
 	}

@@ -386,6 +386,11 @@ func (a *AppAPI) lockNow() {
 		a.auditSvc.OnVaultLocked()
 	}
 	a.vaultRepo.Lock()
+	// The harness pairing is authorised by a setting that this call has just made unreadable, so
+	// it goes after vaultRepo.Lock(): the bridge re-reads the settings, cannot confirm them, and
+	// takes down the loopback listener and its endpoint file with it. Unlike sync, the listener
+	// holds no vault keys, so it can close after the vault instead of before.
+	a.SyncAIBridge()
 	// A recovery key still waiting to be acknowledged belongs to a vault that is now closed. The
 	// dialog showing it is gone with the rest of the UI, so holding the key any longer would leave
 	// a credential in memory that nothing on screen can act on.
@@ -440,6 +445,10 @@ func (a *AppAPI) afterVaultOpened() {
 	a.startUpdateCheck()
 	// The sync account lives in the vault for the same reason.
 	a.startSync()
+	// The harness pairing lives in the vault for the same reason: the startup sync in main_ai.go
+	// runs against a locked vault and stops rather than guesses, so without this a saved
+	// MCPRootEnabled would never raise its listener again after a restart.
+	a.SyncAIBridge()
 }
 
 // LockVault re-locks the vault and clears sensitive data from memory.

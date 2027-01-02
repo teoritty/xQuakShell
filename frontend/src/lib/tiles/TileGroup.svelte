@@ -24,8 +24,15 @@
   import { isTileTabDrag, readDragPayload } from './dragPayload';
   import { connectionProtocols } from '../../actions/protocolActions';
   import { hasFilePanel } from '../filePanelCapability';
-  import { collapsedTileFilePanels, toggleTileFilePanel } from '../../stores/tileFilePanel';
+  import {
+    collapsedTileFilePanels,
+    toggleTileFilePanel,
+    setTileFilePanelCollapsed,
+    borrowEarForChat,
+    returnEarAfterChat,
+  } from '../../stores/tileFilePanel';
   import { aiFeatureEnabled, refreshAIFeatureEnabled } from '../../actions/aiActions';
+  import { aiPanelOpenFor, openAIPanelFor, closeAIPanel } from '../../stores/aiPanelState';
   import { Combine, PanelRightClose, PanelRightOpen, Sparkles } from 'lucide-svelte';
 
   export let tile: TileGroup;
@@ -53,19 +60,24 @@
     .map((id) => resolveTabIn($sessions, $surfaces, $localTerminals, id))
     .filter((t): t is NonNullable<Tab> => !!t);
 
-  // Per-tile file-panel collapse state and the button that toggles it. The button
-  // shows only when the tile's active connection actually has a file browser.
+  // Per-tile collapse state for the right-hand column and the header button that toggles it.
+  // The column carries the file browser or the AI chat, so one flag - and one button - hides
+  // and shows whichever of the two stands there. The button shows only when the active
+  // connection actually has a file browser.
   $: collapsed = $collapsedTileFilePanels.has(tile.id);
   $: activeSession = $sessions.find((s) => s.sessionId === tile.activeTabId);
   // Only an SSH session has a file browser; a surface never does, so the toggle stays hidden for
   // one rather than showing a control that would open nothing.
   $: showFilesToggle = !!activeSession && hasFilePanel(activeSession, $connectionProtocols);
 
-  // Which tab in this tile has the AI panel open, by session id: a tile renders every one of its
-  // tabs, so the panel has to name the tab it was opened for. It is deliberately not the file
-  // panel's collapse flag — opening the assistant leaves `collapsedTileFilePanels` exactly as it was,
-  // and closing it brings the user's own file panes back.
-  let aiOpenFor = '';
+  // Which session carries the AI panel lives in aiPanelState, not here: the attachment rules
+  // move the panel when a session closes or the active tab changes, and component-local state
+  // died with the tile. The chat shares this tile's collapse flag with the file browser - the
+  // header button is a switch for the whole right ear - but the flag stays the user's: a chat
+  // arriving on a collapsed ear borrows the un-collapse and hands it back when it leaves, so
+  // closing it lands them exactly on the layout they set. The borrow reacts to the chat's
+  // arrival and departure only: the user's own hide-click leaves the chat bound, and a rule
+  // that fired on every render would undo the hide on the spot.
   // Read from the vault per session rather than cached once, so switching AI on in Settings lights
   // the button without restarting the application.
   let aiCheckedSessionId = '';
@@ -75,9 +87,36 @@
   }
   $: showAIToggle = !!activeSession && $aiFeatureEnabled;
 
+  // A chat bound to this tile's active session but behind the collapsed ear is still the same
+  // conversation (its id is per session), just hidden - so showing the ear again brings it back
+  // without reopening anything, and closing it must not look like a dead button either.
+  $: chatBound = !!activeSession && $aiPanelOpenFor === activeSession.sessionId;
+  $: aiChatVisible = chatBound && !collapsed;
+  let chatWasBound = false;
+  let earBorrowed = false;
+  $: if (chatBound !== chatWasBound) {
+    if (chatBound) {
+      const ear = borrowEarForChat(collapsed);
+      earBorrowed = ear.borrowed;
+      if (ear.collapse !== null) setTileFilePanelCollapsed(tile.id, ear.collapse);
+    } else {
+      const restored = returnEarAfterChat(earBorrowed);
+      earBorrowed = false;
+      if (restored !== null) setTileFilePanelCollapsed(tile.id, restored);
+    }
+    chatWasBound = chatBound;
+  }
+
   function toggleAIPanel() {
     if (!activeSession) return;
-    aiOpenFor = aiOpenFor === activeSession.sessionId ? '' : activeSession.sessionId;
+    if ($aiPanelOpenFor !== activeSession.sessionId) {
+      openAIPanelFor(activeSession.sessionId);
+      return;
+    }
+    // Bound but hidden behind the collapsed ear: closing a chat nobody can see would be another
+    // dead click, so this one shows it instead.
+    if (collapsed) setTileFilePanelCollapsed(tile.id, false);
+    else closeAIPanel();
   }
 
   function inRect(el: HTMLElement | undefined, x: number, y: number): boolean {
@@ -188,8 +227,8 @@
     {#if showAIToggle}
       <button
         class="tile-action"
-        title={aiOpenFor === activeSession?.sessionId ? $t('ai.panel.hide') : $t('ai.panel.show')}
-        aria-pressed={aiOpenFor === activeSession?.sessionId}
+        title={aiChatVisible ? $t('ai.panel.hide') : $t('ai.panel.show')}
+        aria-pressed={aiChatVisible}
         on:click|stopPropagation={toggleAIPanel}
       >
         <Sparkles size={18} />
@@ -209,9 +248,7 @@
           session={tab.session}
           active={tile.activeTabId === tab.session.sessionId}
           filesCollapsed={collapsed}
-          aiOpen={aiOpenFor === tab.session.sessionId}
-          on:aiHandover={() => (aiOpenFor = tab.session.sessionId)}
-          on:aiFiles={() => (aiOpenFor = '')}
+          aiOpen={$aiPanelOpenFor === tab.session.sessionId}
         />
       {:else if tab.kind === 'local'}
         <LocalTerminalView

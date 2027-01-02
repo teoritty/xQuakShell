@@ -7,13 +7,16 @@
   import { fullToolOutput, hasFullToolOutput, type AIRow, type AIHistoryMessage } from './chatState';
   import Markdown from './Markdown.svelte';
   import AIToolRow from './AIToolRow.svelte';
+  import ThinkingRow from './ThinkingRow.svelte';
 
   export let rows: AIRow[] = [];
   /** Loaded on the first expand: an event detail is capped, so the full text is a separate read. */
   export let history: AIHistoryMessage[] = [];
-  /** True while a turn is in flight. The cue cannot be derived from the rows alone: a send that
-      has produced no events yet and one that already ended look identical without the flag. */
-  export let busy = false;
+  /** The turn's current phase as AIPanel derives it from the chat state (aiTurnPhase): null when
+      the rows already show the work, otherwise an i18n key naming what the turn waits on. Derived
+      in one place so the spinner and the transcript can never tell different stories - the old
+      local guess here is what let "agent thinking" outlive the turn. */
+  export let phase: { key: string } | null = null;
 
   const dispatch = createEventDispatcher<{ expand: void }>();
 
@@ -44,31 +47,21 @@
     if (follow) scroller.scrollTop = scroller.scrollHeight;
   });
 
-  // Exactly one live cue at a time. A running tool row already spins, and a streaming answer is
-  // itself proof of work; the cue exists for the silent gaps - after the send, before the first
-  // event, between a tool returning and whatever comes next.
-  function thinking(): boolean {
-    if (!busy) return false;
-    const last = rows[rows.length - 1];
-    if (last && last.kind === 'tool' && last.status === 'running') return false;
-    if (last && last.kind === 'answer') return false;
-    return true;
-  }
-
-  // A finished tool row is the only one worth opening: while it runs there is no result to show,
-  // and the user line and the answer already carry their whole text.
+  // A finished tool or thinking row is the one worth opening: while they run there is nothing
+  // behind the chevron that the row itself does not already show.
   function toggle(row: AIRow) {
-    if (row.kind !== 'tool' || row.status === 'running') return;
+    if (row.status === 'running') return;
+    if (row.kind !== 'tool' && row.kind !== 'thinking') return;
     if (openSeq === row.seq) {
       openSeq = null;
       return;
     }
     openSeq = row.seq;
-    // Ask for a fresh read whenever the history we hold cannot answer for THIS row. A chat's
+    // Ask for a fresh read whenever the history we hold cannot answer for THIS tool row. A chat's
     // history grows between turns, so a transcript loaded for an earlier tool is a prefix of the
     // one that covers a later one - and a prefix that already has the entry is never wrong, only a
-    // prefix that lacks it.
-    if (!hasFullToolOutput(history, rows, row.seq)) dispatch('expand');
+    // prefix that lacks it. Thinking rows carry their whole text in the event; no read to make.
+    if (row.kind === 'tool' && !hasFullToolOutput(history, rows, row.seq)) dispatch('expand');
   }
 </script>
 
@@ -99,15 +92,21 @@
           <span class="who">{$t('ai.panel.assistant')}</span>
           <Markdown text={row.detail} />
         </div>
+      {:else if row.kind === 'thinking'}
+        <ThinkingRow {row} open={openSeq === row.seq} on:toggle={() => toggle(row)} />
+      {:else if row.kind === 'truncated'}
+        <div class="truncated-note" role="note">
+          <span class="cue">{$t('ai.panel.truncated')}</span>
+        </div>
       {:else}
         <pre class="detail">{row.detail}</pre>
       {/if}
     </div>
   {/each}
-  {#if thinking()}
-    <div class="thinking" role="status">
+  {#if phase}
+    <div class="phase" role="status">
       <span class="dots" aria-hidden="true"><i></i><i></i><i></i></span>
-      <span class="cue">{$t('ai.panel.thinking')}</span>
+      <span class="cue">{$t(phase.key)}</span>
     </div>
   {/if}
 </div>
@@ -210,13 +209,22 @@
     word-break: break-word;
     color: var(--text-secondary);
   }
-  .thinking {
+  .phase {
     display: flex;
     align-items: center;
     gap: 7px;
     padding: 2px 4px;
     font-size: 12px;
     color: var(--text-secondary);
+  }
+  /* The cut-off note sits where the answer stopped: muted text, not an error row - the turn
+     finished as far as the provider allowed, and the sentence says how to get the rest. */
+  .truncated-note {
+    padding: 2px 4px;
+    font-size: 12px;
+    color: var(--text-secondary);
+    border-left: 2px solid var(--warning, var(--border-color));
+    padding-left: 8px;
   }
   .cue {
     font-style: italic;
