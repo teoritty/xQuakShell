@@ -56,7 +56,10 @@ field itself. As part of this, text drawn on accented surfaces now comes from an
 colour scheme, so native controls (checkbox fields, check glyphs) render dark in both
 themes. A picked theme previews immediately and Cancel puts the
 old one back; open terminals repaint to match, and the choice syncs to your other devices
-like every other appearance setting.
+like every other appearance setting. The palette name is also mirrored outside the vault -
+the same shape as the language mirror - so once you have picked a theme, the next start-up
+draws the master-password screen in it already, and the vault's stored value corrects the
+mirror the moment it opens.
 
 **AI guardrails in settings.** The AI tab gained two controls. *Extra instructions for the
 assistant* adds your own text to the assistant's system prompt — it is appended to the built-in
