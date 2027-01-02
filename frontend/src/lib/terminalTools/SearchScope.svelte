@@ -115,7 +115,7 @@
   }
   .chip.on .chip-number {
     background: var(--accent);
-    color: #fff;
+    color: var(--accent-contrast);
   }
   .chip-title {
     overflow: hidden;

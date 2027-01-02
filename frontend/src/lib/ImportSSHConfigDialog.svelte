@@ -222,7 +222,7 @@
     padding: 6px 14px;
     font-size: 12px;
     background: var(--accent);
-    color: var(--bg-primary);
+    color: var(--accent-contrast);
     border: none;
     border-radius: 4px;
     cursor: pointer;

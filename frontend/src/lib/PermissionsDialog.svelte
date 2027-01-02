@@ -342,7 +342,7 @@
   }
   .confirm-footer .primary {
     background: var(--accent);
-    color: #fff;
+    color: var(--accent-contrast);
   }
   .confirm-footer .primary:hover {
     opacity: 0.9;

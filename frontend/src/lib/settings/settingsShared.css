@@ -225,6 +225,10 @@
 
 .settings-content .dark-swatch { background: #1e1e1e; }
 
+/* Deliberately not var-based: the swatches are a palette sample card, and a swatch
+   that recoloured itself with the theme it advertises would stop being a preview. */
+.settings-content .amoled-swatch { background: #000000; }
+
 .settings-content .hotkey-input {
   font-family: var(--font-mono);
   text-align: center;

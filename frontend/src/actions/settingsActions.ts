@@ -7,6 +7,7 @@
 // backend call — so getSettings/saveSettings simply forward through.
 import { fetchSettings, putSettings, type AppSettings } from '../api/settings';
 import { applyUiScalePercent, DEFAULT_UI_SCALE_PERCENT } from '../lib/uiScale';
+import { applyUiTheme } from '../lib/uiTheme';
 import { applyLocale, DEFAULT_LOCALE } from '../i18n/apply';
 import { normalizeTabCloseButtonMode, tabCloseButtonMode } from '../stores/tabCloseButton';
 
@@ -22,6 +23,10 @@ export async function applyAppearanceSettings(): Promise<void> {
   const s = await getSettings();
   if (!s) return;
   applyUiScalePercent(s.uiScalePercent ?? DEFAULT_UI_SCALE_PERCENT);
+  // The palette belongs here too: this is the one function every entry point (startup,
+  // vault unlock, a sync landing, the settings save) runs to reconcile appearance with
+  // what the vault actually holds, so the theme is applied in all of them or none.
+  applyUiTheme(s.theme);
   tabCloseButtonMode.set(normalizeTabCloseButtonMode(s.tabCloseButton));
   // The vault is the source of truth for the language. Startup drew the interface from the
   // localStorage mirror because the vault was still locked; this is where the two are reconciled,
